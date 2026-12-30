@@ -250,7 +250,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libimage-exiftool-perl
-          exiftool -ver
+          dpkg-query -W -f='apt_package=${Package}=${Version}\n' libimage-exiftool-perl
+          echo "exiftool_version=$(exiftool -ver)"
 
       - name: Install pinned Python verifier dependencies
         run: python -m pip install -r verify/requirements.lock.txt

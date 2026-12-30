@@ -60,6 +60,47 @@ def find_exiftool() -> str | None:
     return str(local) if local.is_file() else None
 
 
+_EXIFTOOL_VERSION_CACHE: str | None = None
+
+
+def get_exiftool_version() -> str:
+    """Return the detected ExifTool version string (cached per test session)."""
+    global _EXIFTOOL_VERSION_CACHE
+    if _EXIFTOOL_VERSION_CACHE is not None:
+        return _EXIFTOOL_VERSION_CACHE
+    exe = find_exiftool()
+    if not exe:
+        _EXIFTOOL_VERSION_CACHE = "not installed"
+        return _EXIFTOOL_VERSION_CACHE
+    try:
+        proc = subprocess.run(
+            [exe, "-ver"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        ver = proc.stdout.strip() or f"unknown (exit {proc.returncode})"
+    except Exception as exc:  # pragma: no cover - diagnostic fallback
+        ver = f"error ({type(exc).__name__})"
+    _EXIFTOOL_VERSION_CACHE = ver
+    return _EXIFTOOL_VERSION_CACHE
+
+
+def pytest_report_header(config: pytest.Config) -> list[str]:  # noqa: ARG001
+    """Show ExifTool version in every verifier run header for drift traceability."""
+    return [f"exiftool: {get_exiftool_version()}"]
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):  # noqa: ARG001
+    """Attach the ExifTool version to verifier failure reports."""
+    outcome = yield
+    report = outcome.get_result()
+    if report.failed:
+        report.sections.append(("Verifier toolchain", f"ExifTool version: {get_exiftool_version()}\n"))
+
+
 @pytest.fixture(scope="session")
 def exiftool() -> str:
     exe = find_exiftool()

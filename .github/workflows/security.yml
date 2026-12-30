@@ -1,0 +1,296 @@
+name: Security & Supply Chain
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.101.0"
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_DENY_LINUX_SHA256: "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_AUDIT_LINUX_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_LINUX_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  SYFT_VERSION: "1.58.0"
+  SYFT_LINUX_SHA256: "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
+  PIP_AUDIT_VERSION: "2.10.1"
+
+jobs:
+  rust-policy-audit:
+    name: Rust Policy & Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        id: rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-reg-${{ runner.os }}-${{ github.job }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Install checksum-verified cargo-deny and cargo-audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          deny_arc="$tmp_dir/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            -o "$deny_arc"
+          echo "${CARGO_DENY_LINUX_SHA256}  ${deny_arc}" | sha256sum -c -
+          tar -xzf "$deny_arc" -C "$tmp_dir"
+          deny_bin="$(find "$tmp_dir" -type f -name 'cargo-deny' | head -n 1)"
+          install -m 0755 "$deny_bin" "$HOME/.local/bin/cargo-deny"
+
+          audit_arc="$tmp_dir/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz" \
+            -o "$audit_arc"
+          echo "${CARGO_AUDIT_LINUX_SHA256}  ${audit_arc}" | sha256sum -c -
+          tar -xzf "$audit_arc" -C "$tmp_dir"
+          audit_bin="$(find "$tmp_dir" -type f -name 'cargo-audit' | head -n 1)"
+          install -m 0755 "$audit_bin" "$HOME/.local/bin/cargo-audit"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-deny" --version
+          "$HOME/.local/bin/cargo-audit" --version
+
+      - name: Run cargo-deny policy checks (advisories, licenses, bans, sources)
+        run: cargo-deny --locked check
+
+      - name: Run cargo-audit vulnerability and warning checks
+        # RUSTSEC-2024-0436: paste 1.0.15 (compile-time proc-macro via lofty 0.26.0, latest;
+        # informational unmaintained notice, no security vulnerability, no upstream fix). Review date: 2027-03-31.
+        run: cargo-audit audit --deny warnings --ignore RUSTSEC-2024-0436
+
+  web-python-audit:
+    name: Web & Python Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install web dependencies from lockfile
+        working-directory: web
+        run: npm ci
+
+      - name: Audit npm production dependencies (fail on high/critical)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit full npm dependency tree (fail on high/critical)
+        working-directory: web
+        run: npm audit --audit-level=high
+
+      - name: Verify npm registry signatures and attestations
+        working-directory: web
+        run: npm audit signatures
+
+      - name: Install pinned pip-audit and scan Python verifier lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir "pip-audit==${PIP_AUDIT_VERSION}"
+          pip-audit --version
+          # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): pillow 13.0.0 CWE-190 SIGFPE in PIL.ImageMath
+          # on mode-I TIFFs; no upstream fix released yet. Dev-only verify/ never ships and never
+          # invokes ImageMath. Review date: 2027-03-31.
+          pip-audit -r verify/requirements.lock.txt --ignore-vuln CVE-2026-137940
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository with history for secret scanning
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install checksum-verified gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          arc="$tmp_dir/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$arc"
+          echo "${GITLEAKS_LINUX_SHA256}  ${arc}" | sha256sum -c -
+          tar -xzf "$arc" -C "$tmp_dir"
+          bin_path="$(find "$tmp_dir" -type f -name 'gitleaks' | head -n 1)"
+          install -m 0755 "$bin_path" "$HOME/.local/bin/gitleaks"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/gitleaks" version
+
+      - name: Scan pull request commits (redacted)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gitleaks git . --no-banner --redact --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
+      - name: Scan full repository history (redacted)
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gitleaks git . --no-banner --redact
+
+  dependency-review:
+    name: PR Dependency Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review newly introduced dependencies and licenses
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          vulnerability-check: true
+          license-check: true
+          comment-summary-in-pr: never
+          # Matches deny.toml (Rust) + npm + Python verifier permissive allowlist.
+          # GPL-2.0-or-later is intentionally NOT globally allowed; only dev-only verify/ mutagen is exempted.
+          allow-licenses: "Apache-2.0, BSD-2-Clause, BSD-3-Clause, BlueOak-1.0.0, ISC, MIT, MIT-CMU, MPL-2.0, PSF-2.0, Unicode-3.0, Zlib"
+          allow-dependencies-licenses: "pkg:pypi/mutagen"
+
+  sbom:
+    name: SBOM (CycloneDX)
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pinned Python for SBOM validation
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install checksum-verified Syft
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          arc="$tmp_dir/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            -o "$arc"
+          echo "${SYFT_LINUX_SHA256}  ${arc}" | sha256sum -c -
+          tar -xzf "$arc" -C "$tmp_dir"
+          bin_path="$(find "$tmp_dir" -type f -name 'syft' | head -n 1)"
+          install -m 0755 "$bin_path" "$HOME/.local/bin/syft"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/syft" version
+
+      - name: Generate and validate CycloneDX JSON SBOM
+        shell: bash
+        env:
+          SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES: "true"
+        run: |
+          set -euo pipefail
+          version="$(python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")"
+          mkdir -p sbom-out
+          syft scan dir:. \
+            --source-name metscar \
+            --source-version "$version" \
+            --exclude "./.git/**" \
+            --exclude "./target/**" \
+            --exclude "./web/node_modules/**" \
+            --exclude "./web/dist/**" \
+            --exclude "./verify/.venv/**" \
+            --exclude "./sbom-out/**" \
+            -o "cyclonedx-json=sbom-out/metscar-sbom.cdx.json" \
+            -q
+
+          python - <<'PY'
+          import collections
+          import json
+          import sys
+
+          with open("sbom-out/metscar-sbom.cdx.json", encoding="utf-8") as fh:
+              doc = json.load(fh)
+
+          assert doc.get("bomFormat") == "CycloneDX", f"Unexpected bomFormat: {doc.get('bomFormat')}"
+          comps = doc.get("components", [])
+          by_eco = collections.Counter(
+              c.get("purl", "").split(":")[1].split("/")[0] if ":" in c.get("purl", "") else "other"
+              for c in comps
+          )
+          print(f"SBOM CycloneDX specVersion={doc.get('specVersion')} total_components={len(comps)} ecosystems={dict(by_eco)}")
+          if by_eco["cargo"] < 100 or by_eco["npm"] < 100 or by_eco["pypi"] < 10:
+              print("ERROR: SBOM missing expected ecosystem package counts", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metscar-sbom-cyclonedx
+          path: sbom-out/metscar-sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error

@@ -1,0 +1,45 @@
+# cargo-deny policy for MetScar (validated with cargo-deny 0.22.3).
+# Checks Rust dependencies for security advisories, approved SPDX licenses,
+# disallowed dependency patterns, and registry/git source restrictions.
+
+[graph]
+all-features = true
+
+[advisories]
+# Fail on all known security vulnerabilities, yanked crates, and unmaintained/unsound crates
+# unless explicitly documented below with an advisory ID, reason, affected crate, and review date.
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "Transitive compile-time proc-macro paste 1.0.15 via lofty 0.26.0 (latest). Informational unmaintained notice with no security vulnerability and no upstream fix yet. Review date: 2027-03-31." },
+]
+
+[licenses]
+# Minimal SPDX license allowlist covering only permissive licenses actually present
+# in the MetScar Cargo dependency graph. Unknown or unapproved licenses fail the build.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Duplicate versions start as warn because the only remaining duplicate is
+# syn 2.0.119 (via zeroize_derive in zip 9.10.1, optional ts-rs-macros, and dev-only criterion/zerocopy-derive)
+# alongside syn 3.0.12 (via lofty_attr, serde_derive, thiserror-impl, wasm-bindgen-macro-support).
+# Resolving it requires upstream major updates to zip/zeroize, ts-rs, and criterion.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -74,7 +74,18 @@ MetScar pins its development and CI toolchains for reproducible builds:
 | **`wasm-bindgen-cli`** | `0.2.131` (matches `Cargo.lock`) | `.github/workflows/ci.yml` |
 | **`wasm-opt` / Binaryen** | `version_130` (SHA-256 verified in CI) | `.github/workflows/ci.yml` |
 | **Playwright** | `1.66.1` | `web/package-lock.json` |
-| **ExifTool** (dev verifier only) | `>= 12` (local `13.71`, CI `libimage-exiftool-perl`) | System package |
+| **ExifTool** (dev verifier only) | `>= 12` (local `13.71`, CI Ubuntu `libimage-exiftool-perl`) | System package (version logged in CI & pytest failures; see note below) |
+
+> **ExifTool version-drift note:** Ubuntu security pockets supersede older `.deb` versions of `libimage-exiftool-perl`, so hard-pinning a single apt package revision breaks CI across runner image updates. CI logs both `dpkg-query` and `exiftool -ver`, and `verify/tests/conftest.py` prints the ExifTool version in every test header and failure report. Python verifier packages remain exact-pinned in `verify/requirements.lock.txt`.
+
+### Security, Supply-Chain & Release Workflows
+
+| File | Purpose |
+|---|---|
+| `deny.toml` | Rust dependency policy (`cargo-deny 0.22.3`): crates.io-only sources, minimal 6-license SPDX allowlist, wildcard bans, advisory & yanked checks. |
+| `.github/workflows/security.yml` | Pinned `cargo-deny`, `cargo-audit`, `npm audit` + `npm audit signatures`, `pip-audit`, redacted `gitleaks` secret scan, PR `dependency-review-action`, and CycloneDX SBOM generation (`syft 1.58.0`, uploaded as a 30-day artifact). |
+| `.github/workflows/codeql.yml` | CodeQL `security-extended` static analysis for `javascript-typescript`, `actions`, and `rust`. |
+| `.github/workflows/release.yml` | Tag (`v*`) and manual (`workflow_dispatch`) build of Linux/Windows CLI archives, `web/dist` archive, standalone `.wasm`, CycloneDX SBOM, `SHA256SUMS.txt`, and GitHub artifact build provenance (`actions/attest-build-provenance`). Does **not** auto-deploy or auto-publish a GitHub Release. |
 
 ### Build & Run Locally
 
