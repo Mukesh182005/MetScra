@@ -19,7 +19,7 @@ import type { Finding } from "../generated/Finding";
 import type { Report } from "../generated/Report";
 import type { Risk } from "../generated/Risk";
 import type { StructureAction } from "../generated/StructureAction";
-import { copyText, type CleanOutcome, type FileExtras } from "../lib/editorial";
+import { copyText, triggerBlobDownload, type CleanOutcome, type FileExtras } from "../lib/editorial";
 import { allowsDownload, fileTypeLabel, formatBytes, mimeForType, riskWord, statusLabel } from "../lib/status";
 import { isTrustedPreviewUrl, sanitizeDownloadFileName } from "../lib/urlSafety";
 import { CopyBtn, Cross, GlideTabs, Label, SkeletonPanel } from "./EditorialUI";
@@ -417,6 +417,7 @@ export function FileWorkbench(props: FileWorkbenchProps) {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [showAfterXray, setShowAfterXray] = useState(false);
 
+  const [downloadError, setDownloadError] = useState("");
   const [prevReset, setPrevReset] = useState<{ report: Report | null; isInspectOnly: boolean }>({
     report,
     isInspectOnly,
@@ -426,23 +427,19 @@ export function FileWorkbench(props: FileWorkbenchProps) {
     setSelectedIds({});
     setSubTab(isInspectOnly ? "all" : "risks");
     setShowAfterXray(false);
+    setDownloadError("");
   }
 
   function triggerDownload() {
     if (!cleanOutcome) return;
     const { report: cleanRep, outputBytes, outputName } = cleanOutcome;
     if (!allowsDownload(cleanRep.status) || !outputBytes || !outputName) return;
+    setDownloadError("");
     const copy = new Uint8Array(outputBytes.byteLength);
     copy.set(outputBytes);
     const blob = new Blob([copy.buffer], { type: mimeForType(cleanRep.file_type) });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = sanitizeDownloadFileName(outputName, `file.clean.${cleanRep.file_type}`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2_000);
+    const res = triggerBlobDownload(blob, sanitizeDownloadFileName(outputName, `file.clean.${cleanRep.file_type}`));
+    if (!res.ok) setDownloadError(res.error);
   }
 
   const hasErrors = Boolean(report && (report.errors.length > 0 || report.status === "ERROR"));
@@ -711,6 +708,11 @@ export function FileWorkbench(props: FileWorkbenchProps) {
                 <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
                 <span>Download {cleanOutcome.outputName}</span>
               </button>
+              {downloadError && (
+                <p role="alert" className="w-full text-[13px] text-[var(--vermilion)]">
+                  {downloadError}
+                </p>
+              )}
             </div>
           )}
 

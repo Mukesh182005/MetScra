@@ -15,7 +15,7 @@ import type { AiCleanOptions } from "../generated/AiCleanOptions";
 import type { AiCleanOutcome } from "../generated/AiCleanOutcome";
 import type { AiFinding } from "../generated/AiFinding";
 import type { AiSignalLevel } from "../generated/AiSignalLevel";
-import { copyText } from "../lib/editorial";
+import { copyTextAsync, triggerBlobDownload } from "../lib/editorial";
 import { GlideTabs, Label, ProgressButton, SkeletonPanel } from "./EditorialUI";
 
 export type AiAuditToolProps = {
@@ -215,13 +215,8 @@ export function AiAuditTool({
   const downloadCleaned = () => {
     if (!cleanOutcome) return;
     const blob = new Blob([cleanOutcome.cleaned_text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "text.clean.txt";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2_000);
-    onNotify("Downloaded text.clean.txt");
+    const res = triggerBlobDownload(blob, "text.clean.txt");
+    onNotify(res.ok ? "Downloaded text.clean.txt" : res.error);
   };
 
   const lvl = activeReport ? levelMeta(activeReport.level) : null;
@@ -791,8 +786,8 @@ export function AiAuditTool({
                 <ProgressButton
                   busyLabel="Copying…"
                   doneLabel="Copied"
-                  onAction={() => {
-                    const ok = copyText(cleanOutcome.cleaned_text);
+                  onAction={async () => {
+                    const ok = await copyTextAsync(cleanOutcome.cleaned_text);
                     onNotify(ok ? "Cleaned text copied to clipboard." : "Copy blocked — use Download instead.");
                     return ok;
                   }}

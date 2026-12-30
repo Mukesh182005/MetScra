@@ -215,15 +215,11 @@ export type Scan = {
   warnings: string[];
 };
 
-export function copyText(text: string): boolean {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).catch(() => {
-      // Fallback handled below only on synchronous calls; ignore async rejection.
-    });
-    return true;
-  }
+function copyViaExecCommand(text: string): boolean {
+  if (typeof document === "undefined") return false;
   const ta = document.createElement("textarea");
   ta.value = text;
+  ta.setAttribute("readonly", "");
   ta.style.position = "fixed";
   ta.style.opacity = "0";
   document.body.appendChild(ta);
@@ -236,6 +232,74 @@ export function copyText(text: string): boolean {
   }
   document.body.removeChild(ta);
   return ok;
+}
+
+export function copyText(text: string): boolean {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).catch(() => {
+      copyViaExecCommand(text);
+    });
+    return true;
+  }
+  return copyViaExecCommand(text);
+}
+
+/**
+ * Clipboard copy helper that awaits navigator.clipboard.writeText() and falls back to
+ * execCommand("copy") if the Clipboard API rejects (e.g. non-secure context or denied permission).
+ */
+export async function copyTextAsync(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return copyViaExecCommand(text);
+    }
+  }
+  return copyViaExecCommand(text);
+}
+
+export type BlobDownloadResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * Cross-browser blob download helper (Chromium, Firefox, WebKit):
+ * mounts the anchor into document.body before clicking so Firefox/Safari reliably initiate the
+ * download, revokes the object URL afterwards, and returns a clean error result if blocked.
+ */
+export function triggerBlobDownload(blob: Blob, fileName: string): BlobDownloadResult {
+  if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return { ok: false, error: "File downloads are not supported in this browser environment." };
+  }
+  let objUrl = "";
+  try {
+    objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = fileName;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // Ignore revoke errors after navigation
+      }
+    }, 2_000);
+    return { ok: true };
+  } catch {
+    if (objUrl) {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+    return { ok: false, error: "The browser blocked the file download. Retry or check download permissions." };
+  }
 }
 
 export function nowLabel(): string {

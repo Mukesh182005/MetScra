@@ -1,32 +1,17 @@
 /**
  * Security utilities for MetScar's browser frontend:
  * - Public HTTP/HTTPS URL validation & SSRF guardrails (IPv4/IPv6 CIDR & alternate IP blocking)
- * - Safe HTML fetch helper with manual redirect validation, AbortController timeout, content-type
- *   check, streaming byte cap, and secret-free error reporting
  * - Safe href scheme validation, trusted preview-URL check, and download filename sanitization
  *
- * Note: MetScar's Scraper is 100% offline/browser-only (no backend proxy or server fetcher).
- * Client-side URL checks are an upfront safety guard, NOT a substitute for server-side DNS
- * resolution and DNS-rebinding defenses if a backend fetch service were ever introduced.
+ * Note: MetScar's Scraper is 100% offline/browser-only (connect-src 'self', zero network fetches).
+ * Client-side URL checks validate optional context URLs and are NOT a substitute for server-side
+ * DNS resolution and DNS-rebinding defenses if a backend fetch service were ever introduced.
  */
 
 export const MAX_SCRAPER_HTML_BYTES = 2 * 1024 * 1024; // 2 MiB
-export const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
-export const DEFAULT_MAX_REDIRECTS = 3;
 
 export type UrlValidationResult =
   | { ok: true; normalized: string; hostname: string }
-  | { ok: false; reason: string };
-
-export type SafeFetchHtmlOptions = {
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-  maxBytes?: number;
-  maxRedirects?: number;
-};
-
-export type SafeFetchHtmlResult =
-  | { ok: true; url: string; contentType: string; html: string }
   | { ok: false; reason: string };
 
 const LOCAL_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".localdomain"] as const;
@@ -456,159 +441,4 @@ export function sanitizeDownloadFileName(raw: string, fallback = "file.clean"): 
   }
 
   return `${stem}${ext}`;
-}
-
-function isAllowedHtmlContentType(header: string | null): boolean {
-  if (!header) return false;
-  const mediaType = header.split(";")[0]?.trim().toLowerCase() ?? "";
-  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
-}
-
-/**
- * SSRF-hardened HTML fetch helper with manual redirect validation, AbortController timeout,
- * Content-Type check, streaming response size cap, and secret-free error reporting.
- *
- * NOTE: MetScar's live 03 Scraper remains 100% offline (zero network requests). This helper
- * enforces the complete browser-side SSRF safety contract and is unit-tested with mocked fetch.
- */
-export async function safeFetchHtml(
-  rawUrl: string,
-  options: SafeFetchHtmlOptions = {},
-): Promise<SafeFetchHtmlResult> {
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
-  const maxBytes = options.maxBytes ?? MAX_SCRAPER_HTML_BYTES;
-  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
-
-  let currentUrl = rawUrl;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    for (let hop = 0; hop <= maxRedirects; hop++) {
-      const check = validatePublicHttpUrl(currentUrl);
-      if (!check.ok) {
-        return { ok: false, reason: check.reason };
-      }
-
-      let res: Response;
-      try {
-        res = await fetchFn(check.normalized, {
-          method: "GET",
-          redirect: "manual",
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-          cache: "no-store",
-          signal: controller.signal,
-          headers: { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" },
-        });
-      } catch (err) {
-        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
-          return { ok: false, reason: `Request timed out after ${timeoutMs} ms.` };
-        }
-        return { ok: false, reason: "Network request failed before receiving a valid HTML response." };
-      }
-
-      // Handle 3xx redirects manually so every Location hop is re-validated before following
-      if (res.status >= 300 && res.status < 400) {
-        if (hop === maxRedirects) {
-          return { ok: false, reason: `Blocked: exceeded redirect limit (${maxRedirects} hops).` };
-        }
-        const loc = res.headers.get("location");
-        if (!loc) {
-          return { ok: false, reason: "Blocked: redirect response missing Location header." };
-        }
-        try {
-          currentUrl = new URL(loc, check.normalized).href;
-        } catch {
-          return { ok: false, reason: "Blocked: redirect target URL is invalid." };
-        }
-        const nextCheck = validatePublicHttpUrl(currentUrl);
-        if (!nextCheck.ok) {
-          return { ok: false, reason: `Blocked redirect: ${nextCheck.reason}` };
-        }
-        continue;
-      }
-
-      if (res.status < 200 || res.status >= 300) {
-        return { ok: false, reason: `Remote server returned HTTP ${res.status}.` };
-      }
-
-      const contentType = res.headers.get("content-type");
-      if (!isAllowedHtmlContentType(contentType)) {
-        return {
-          ok: false,
-          reason: "Blocked: response Content-Type is not HTML or XHTML.",
-        };
-      }
-
-      const declaredLen = res.headers.get("content-length");
-      if (declaredLen !== null) {
-        const parsedLen = Number.parseInt(declaredLen, 10);
-        if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
-          controller.abort();
-          return {
-            ok: false,
-            reason: `Blocked: HTML response exceeds ${(maxBytes / (1024 * 1024)).toFixed(1)} MB limit.`,
-          };
-        }
-      }
-
-      // Stream body with hard byte cap so unbounded responses are aborted immediately
-      const reader = res.body?.getReader();
-      if (reader) {
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            total += value.byteLength;
-            if (total > maxBytes) {
-              try {
-                await reader.cancel();
-              } catch {
-                // Ignore cancel errors
-              }
-              controller.abort();
-              return {
-                ok: false,
-                reason: `Blocked: HTML response exceeded ${(maxBytes / (1024 * 1024)).toFixed(1)} MB streaming limit.`,
-              };
-            }
-            chunks.push(value);
-          }
-        } catch (err) {
-          if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
-            return { ok: false, reason: `Request timed out after ${timeoutMs} ms.` };
-          }
-          return { ok: false, reason: "Failed while reading HTML response stream." };
-        }
-        const merged = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of chunks) {
-          merged.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        const html = new TextDecoder("utf-8", { fatal: false }).decode(merged);
-        return { ok: true, url: check.normalized, contentType: contentType ?? "text/html", html };
-      }
-
-      // Fallback when a Response implementation lacks a ReadableStream body
-      const text = await res.text();
-      const byteLen = new TextEncoder().encode(text).byteLength;
-      if (byteLen > maxBytes) {
-        return {
-          ok: false,
-          reason: `Blocked: HTML response exceeded ${(maxBytes / (1024 * 1024)).toFixed(1)} MB limit.`,
-        };
-      }
-      return { ok: true, url: check.normalized, contentType: contentType ?? "text/html", html: text };
-    }
-
-    return { ok: false, reason: `Blocked: exceeded redirect limit (${maxRedirects} hops).` };
-  } finally {
-    clearTimeout(timer);
-  }
 }

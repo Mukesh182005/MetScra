@@ -111,6 +111,14 @@ export class EngineClient {
   engineVersion = "";
 
   private spawn(): Worker {
+    if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function") {
+      throw new Error(
+        "WebAssembly is unavailable in this browser. MetScar requires a modern browser with WebAssembly enabled.",
+      );
+    }
+    if (typeof Worker === "undefined") {
+      throw new Error("Web Workers are unavailable in this browser. MetScar runs its local engine inside a Web Worker.");
+    }
     if (!this.worker) {
       this.worker = new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" });
     }

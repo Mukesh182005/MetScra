@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   SAMPLE_HTML,
   SIGNATURES,
   TOOL_SUITES,
+  copyTextAsync,
   defaultOptionForCategory,
   gcd,
   hexDump,
   parseHtml,
+  triggerBlobDownload,
   type ToolCategory,
   type WebResult,
 } from "./editorial";
+import { EngineClient } from "../worker/client";
 
 function checkOf(res: WebResult, label: string) {
   const found = res.checks.find((c) => c.label === label);
@@ -364,5 +367,56 @@ describe("parseHtml local markup parser", () => {
     expect(res.jsonLdTypes).toEqual(["<img src=x onerror=globalThis.__parseHtmlXss=5>"]);
     // Heading extraction reads textContent only, so nested <img> / onclick attributes are not carried as markup
     expect(res.headings).toEqual([{ level: 1, text: "Safe Heading Text" }]);
+  });
+});
+
+describe("browser error and recovery helpers", () => {
+  it("copyTextAsync falls back cleanly and returns false when clipboard & execCommand are blocked", async () => {
+    const origClip = navigator.clipboard;
+    const origExec = document.execCommand;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("Permission denied")) },
+    });
+    document.execCommand = vi.fn().mockReturnValue(false);
+    try {
+      const ok = await copyTextAsync("secret-free-report");
+      expect(ok).toBe(false);
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: origClip });
+      document.execCommand = origExec;
+    }
+  });
+
+  it("triggerBlobDownload returns a clear recoverable error if createObjectURL fails", () => {
+    const origCreate = URL.createObjectURL;
+    URL.createObjectURL = vi.fn(() => {
+      throw new Error("Blocked by browser policy");
+    });
+    try {
+      const res = triggerBlobDownload(new Blob(["ok"]), "report.json");
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error).toMatch(/blocked/i);
+      }
+    } finally {
+      URL.createObjectURL = origCreate;
+    }
+  });
+
+  it("EngineClient reports a clear unsupported-browser error when WebAssembly is missing", async () => {
+    const origWasm = globalThis.WebAssembly;
+    // @ts-expect-error simulating legacy browser without WebAssembly
+    globalThis.WebAssembly = undefined;
+    try {
+      const client = new EngineClient();
+      const warm = await client.warmupWithStatus();
+      expect(warm.ok).toBe(false);
+      if (!warm.ok) {
+        expect(warm.error).toMatch(/WebAssembly/i);
+      }
+    } finally {
+      globalThis.WebAssembly = origWasm;
+    }
   });
 });

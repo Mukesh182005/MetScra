@@ -1,0 +1,21 @@
+{
+  "name": "MetScar",
+  "short_name": "MetScar",
+  "description": "100% offline Rust/WebAssembly metadata inspector, cleaner, PDF sanitizer, lossless editor, HTML markup scraper, and AI pattern auditor across 12 formats.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F1EA",
+  "theme_color": "#F4F1EA",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

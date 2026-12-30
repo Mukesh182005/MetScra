@@ -12,7 +12,7 @@ import {
 import type { CleanOptions } from "../generated/CleanOptions";
 import type { PdfSanitizeOptions } from "../generated/PdfSanitizeOptions";
 import type { Report } from "../generated/Report";
-import type { CleanOutcome } from "../lib/editorial";
+import { triggerBlobDownload, type CleanOutcome } from "../lib/editorial";
 import { allowsDownload, fileTypeLabel, formatBytes, mimeForType, statusLabel } from "../lib/status";
 import { sanitizeDownloadFileName } from "../lib/urlSafety";
 import { Label, SkeletonPanel } from "./EditorialUI";
@@ -130,17 +130,18 @@ export function PdfSanitizePanel({
   const hasErrors = Boolean(report && report.errors.length > 0);
   const selectedCount = Object.values(opts).filter(Boolean).length;
 
+  const [downloadError, setDownloadError] = useState("");
   const triggerDownload = () => {
     if (!cleanOutcome?.outputBytes || !allowsDownload(cleanOutcome.report.status)) return;
+    setDownloadError("");
     const blob = new Blob([new Uint8Array(cleanOutcome.outputBytes)], {
       type: mimeForType(cleanOutcome.report.file_type),
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = sanitizeDownloadFileName(cleanOutcome.outputName, "document.sanitized.pdf");
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2_000);
+    const res = triggerBlobDownload(
+      blob,
+      sanitizeDownloadFileName(cleanOutcome.outputName, "document.sanitized.pdf"),
+    );
+    if (!res.ok) setDownloadError(res.error);
   };
 
   if (busy) {
@@ -201,6 +202,11 @@ export function PdfSanitizePanel({
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Choose another PDF
             </button>
           </div>
+          {downloadError && (
+            <p role="alert" className="mt-3 text-[13px] font-medium text-[var(--bad)]">
+              {downloadError}
+            </p>
+          )}
         </div>
 
         <div>

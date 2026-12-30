@@ -12,7 +12,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { copyText, type Scan } from "../lib/editorial";
+import { copyTextAsync, type Scan } from "../lib/editorial";
 import { fileTypeLabel, formatBytes, mimeForType } from "../lib/status";
 import { Label, ProgressButton, Row, SkeletonReport } from "./EditorialUI";
 
@@ -368,9 +368,9 @@ export function InspectorCard({
           <ProgressButton
             busyLabel="Copying…"
             doneLabel="Copied"
-            onAction={() => {
-              const ok = copyText(reportJson);
-              setExportMsg(ok ? "JSON copied to clipboard." : "Copy was blocked — use Download instead.");
+            onAction={async () => {
+              const ok = await copyTextAsync(reportJson);
+              setExportMsg(ok ? "JSON copied to clipboard." : "Copy was blocked — use Export JSON instead.");
               return ok;
             }}
             className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-4 py-2.5 text-[13px] font-bold text-[var(--paper)]"

@@ -899,6 +899,7 @@ test("enforces _headers CSP & security headers across all routes with zero viola
   const blocks = parseCloudflareHeaders(headersRaw);
   const rootHeaders = matchHeadersForPath(blocks, "/");
   const assetHeaders = matchHeadersForPath(blocks, "/assets/test.js");
+  const fontHeaders = matchHeadersForPath(blocks, "/fonts/archivo-latin-700.woff2");
 
   expect(rootHeaders["Content-Security-Policy"]).toContain("wasm-unsafe-eval");
   expect(rootHeaders["Content-Security-Policy"]).toContain("object-src 'none'");
@@ -910,6 +911,7 @@ test("enforces _headers CSP & security headers across all routes with zero viola
   expect(rootHeaders["Cross-Origin-Opener-Policy"]).toBe("same-origin");
   expect(rootHeaders["Cache-Control"]).toContain("no-cache");
   expect(assetHeaders["Cache-Control"]).toContain("immutable");
+  expect(fontHeaders["Cache-Control"]).toContain("immutable");
 
   const cspViolations: string[] = [];
   const consoleErrors: string[] = [];
@@ -1010,4 +1012,50 @@ test("enforces _headers CSP & security headers across all routes with zero viola
   cspViolations.push(...recorded);
   expect(cspViolations).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test("recovers cleanly from lazy route chunk failure, WASM load failure, and clear-session reset", async ({ page }) => {
+  // 1. Lazy route chunk failure -> RouteErrorBoundary with Retry button -> recovers cleanly
+  let failApiChunk = true;
+  await page.route("**/assets/ApiPage-*.js", async (route) => {
+    if (failApiChunk) {
+      await route.abort("failed");
+    } else {
+      await route.continue();
+    }
+  });
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.locator("header").getByRole("button", { name: /^API$/i }).click();
+  await expect(page.getByTestId("route-error-boundary")).toBeVisible();
+  failApiChunk = false;
+  await page.getByRole("button", { name: /Retry loading view/i }).click();
+  await expect(page.getByRole("heading", { name: /Project APIs/i })).toBeVisible();
+
+  // 2. WASM load failure -> engine-load-error banner with Retry engine -> recovers cleanly
+  let failWasm = true;
+  await page.route("**/assets/metscar_wasm_bg-*.wasm", async (route) => {
+    if (failWasm) {
+      await route.abort("failed");
+    } else {
+      await route.continue();
+    }
+  });
+
+  await page.locator("header").getByRole("button", { name: /^Inspect$/i }).click();
+  await expect(page.getByTestId("engine-load-error")).toBeVisible({ timeout: 15_000 });
+  failWasm = false;
+  await page.getByRole("button", { name: /Retry engine/i }).click();
+  await expect(page.getByTestId("engine-load-error")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // 3. Load a file then clear session -> removes current scan and recent history cleanly
+  await page.getByTestId("file-input").setInputFiles({
+    name: "session-clear.png",
+    mimeType: "image/png",
+    buffer: makePlantedPng("SESSION_AUTHOR"),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await page.getByRole("button", { name: /^Clear session$/i }).click();
+  await expect(page.getByTestId("detected-type")).toHaveCount(0);
 });

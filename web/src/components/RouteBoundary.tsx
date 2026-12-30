@@ -55,7 +55,18 @@ class RouteErrorBoundaryInner extends React.Component<BoundaryInnerProps, Bounda
   }
 
   private handleRetry = (): void => {
+    const msg = this.state.error?.message ?? "";
+    const isDynamicImportError =
+      /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+        msg,
+      );
     this.props.onRetry?.();
+    if (isDynamicImportError && typeof window !== "undefined") {
+      // Browser ES module maps cache failed module specifiers per document lifetime;
+      // reloading preserves the active hash route (#/api, #/inspect, etc.) and fetches cleanly.
+      window.location.reload();
+      return;
+    }
     this.setState((prev) => ({ error: null, retryTick: prev.retryTick + 1 }));
   };
 
@@ -80,13 +91,22 @@ class RouteErrorBoundaryInner extends React.Component<BoundaryInnerProps, Bounda
                 {this.state.error.message ||
                   "Check your connection if this is your first visit to this view, then retry."}
               </p>
-              <button
-                type="button"
-                onClick={this.handleRetry}
-                className="btn-fill mt-6 inline-flex items-center gap-2 bg-[var(--ink)] px-5 py-3 text-[13px] font-bold text-[var(--paper)]"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" /> Retry loading view
-              </button>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={this.handleRetry}
+                  className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-5 py-3 text-[13px] font-bold text-[var(--paper)]"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" /> Retry loading view
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] px-5 py-3 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--paper-2)]"
+                >
+                  Reload page
+                </button>
+              </div>
             </div>
           </div>
         </section>

@@ -14,6 +14,7 @@ import {
   PAGES,
   defaultOptionForCategory,
   nowLabel,
+  triggerBlobDownload,
   type DocsTab,
   type Page,
   type Scan,
@@ -62,6 +63,10 @@ export function App() {
   useEffect(() => {
     themeRef.current = theme;
     document.documentElement.dataset.theme = theme;
+    const meta = document.getElementById("theme-color-meta") as HTMLMetaElement | null;
+    if (meta) {
+      meta.content = theme === "night" ? "#0F0F0E" : "#F4F1EA";
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -117,6 +122,7 @@ function AppShell({
   const [engineVer, setEngineVer] = useState("");
   const [engineError, setEngineError] = useState("");
   const navTrackRef = useRef<HTMLElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const navBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navBarRef = useRef<HTMLSpanElement>(null);
   const [navBar, setNavBar] = useState({ left: 0, width: 0, visible: false });
@@ -509,6 +515,18 @@ function AppShell({
       resetTilt(lastTilt);
     };
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        requestAnimationFrame(() => menuBtnRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen, setMenuOpen]);
 
   useEffect(() => {
     if (!exportMsg) return;
@@ -986,13 +1004,8 @@ function AppShell({
   const downloadJson = useCallback(() => {
     if (!current || !reportJson) return;
     const blob = new Blob([reportJson], { type: "application/json" });
-    const a = document.createElement("a");
-    const objUrl = URL.createObjectURL(blob);
-    a.href = objUrl;
-    a.download = `metscar-report-${current.kind}-${Date.now()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(objUrl), 2_000);
-    setExportMsg("JSON report downloaded.");
+    const res = triggerBlobDownload(blob, `metscar-report-${current.kind}-${Date.now()}.json`);
+    setExportMsg(res.ok ? "JSON report downloaded." : res.error);
   }, [current, reportJson]);
 
   const versionText = engineVer || engine.engineVersion;
@@ -1107,8 +1120,10 @@ function AppShell({
 
           <div className="ml-auto flex shrink-0 items-center gap-2.5">
             <button
+              ref={menuBtnRef}
               type="button"
               aria-label="Open menu"
+              aria-expanded={menuOpen}
               onClick={(e) => {
                 setMenuOrigin(`${e.clientX}px ${e.clientY}px`);
                 setMenuOpen(true);
@@ -1149,7 +1164,10 @@ function AppShell({
               </span>
               <button
                 type="button"
-                onClick={() => setMenuOpen(false)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  requestAnimationFrame(() => menuBtnRef.current?.focus());
+                }}
                 aria-label="Close menu"
                 className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] px-4 py-2 text-[12.5px] font-bold"
               >
@@ -1187,7 +1205,27 @@ function AppShell({
       )}
 
       <div ref={stageRef}>
-      <main id="main-content" className="mx-auto max-w-[1220px] px-5 sm:px-8" aria-live="polite">
+      <main id="main-content" className="mx-auto max-w-[1220px] px-5 sm:px-8">
+        {engineError && (
+          <div
+            role="alert"
+            data-testid="engine-load-error"
+            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--bad)] bg-[var(--tint-bad)] px-5 py-4 text-[13.5px] text-[var(--ink)]"
+          >
+            <span className="flex items-center gap-2.5 text-[var(--bad)]">
+              <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{engineError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={retryEngine}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2 text-[12px] font-bold text-[var(--paper)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Retry engine
+            </button>
+          </div>
+        )}
+
         {page === "home" && (
           <div>
             <section className="relative pb-14 pt-14 text-center sm:pt-24">
@@ -1415,26 +1453,6 @@ function AppShell({
                 </div>
               </div>
             </section>
-          </div>
-        )}
-
-        {engineError && page !== "home" && (
-          <div
-            role="alert"
-            data-testid="engine-load-error"
-            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--bad)] bg-[var(--tint-bad)] px-5 py-4 text-[13.5px] text-[var(--ink)]"
-          >
-            <span className="flex items-center gap-2.5 text-[var(--bad)]">
-              <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{engineError}</span>
-            </span>
-            <button
-              type="button"
-              onClick={retryEngine}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2 text-[12px] font-bold text-[var(--paper)]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Retry engine
-            </button>
           </div>
         )}
 

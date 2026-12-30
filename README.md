@@ -141,9 +141,24 @@ pytest -v
    `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`, `cargo build --workspace --release --locked`, and `cd web && npm run wasm && npm test`.
 3. Open a pull request so every CI check (including both Ubuntu and Windows Rust jobs, WASM/Playwright E2E, and the Python verifier) validates the new toolchain before merging to `main`.
 
-### Static Hosting & Security Headers
+### Static Hosting, Deployment Readiness & Security Headers
 
-`web/dist/` is a self-contained static site (HTML, JS, CSS, `.wasm`, and `_headers`) that can be deployed to any static host. Configure your host to send the security and cache headers in `web/public/_headers`:
+`web/dist/` is a self-contained static site (HTML, JS, CSS, `.wasm`, self-hosted OFL-1.1 Latin WOFF2 fonts, icons, `robots.txt`, `site.webmanifest`, and `_headers`).
+
+#### Cloudflare Pages Configuration (Local-Verified; Deploy in Suite 9B)
+
+- **Build command**: `cd web && npm ci && npm run wasm && npm run build` (requires Rust `1.101.0` + `wasm32-unknown-unknown`, `wasm-pack 0.15.2`, `wasm-bindgen-cli 0.2.131`, and Binaryen `version_130` — or publish the verified `metscar-web-dist-v<ver>.tar.gz` CI release artifact directly).
+- **Build output directory**: `web/dist`
+- **Environment variables**: **None required** (100% static client-side bundle; no API keys, backend URLs, or secrets).
+- **SPA fallback**: MetScar uses hash routing (`#/inspect`, `#/cleaner`, `#/scraper`, `#/tools`, `#/api`, `#/engine`, `#/guides`) on `/` so Cloudflare Pages serves `index.html` cleanly with zero custom redirect rules.
+- **HSTS readiness**: `Strict-Transport-Security` is intentionally **omitted** from `web/public/_headers` until a final HTTPS-only production domain is confirmed (Suite 9B). Never enable `includeSubDomains` / `preload` before confirming all subdomains are permanently HTTPS-ready.
+- **Canonical / OG URLs**: `og:image` and `twitter:image` currently reference relative `/og-card.png`; set absolute `og:url` / `<link rel="canonical">` once the production domain is chosen in Suite 9B.
+- **Rollback & cache purge**: Because `/` and `/index.html` send `Cache-Control: no-cache, must-revalidate` while `/assets/*` and `/fonts/*` are content-hashed/immutable (`max-age=31536000, immutable`), rolling back to a prior Cloudflare Pages deployment immediately serves the prior `index.html` and hashed asset graph without stale JS/WASM mismatches. Purge `/` and `/index.html` if a custom upstream proxy caches HTML.
+- **Post-deploy smoke test checklist**:
+  1. Verify HTTP response headers on `/` (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Cache-Control: no-cache, must-revalidate`).
+  2. Open DevTools Network tab on Home: confirm `0` external requests, `0` WASM/worker requests on initial Home load, and `/fonts/*.woff2` served from `'self'`.
+  3. Navigate to `01 Inspect`, load the sample PNG, click Clean, verify `PASS`, and download `north-ridge-plate.clean.png`.
+  4. Toggle Day/Night ripple and verify `0` console errors and `0` CSP violations.
 
 ```text
 /*
@@ -162,7 +177,16 @@ pytest -v
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
 ```
+
+### Browser Support & Input Limits
+
+- **Supported browsers**: Modern Chromium (Chrome/Edge), Firefox, and Safari/WebKit with WebAssembly and ES Module Web Workers enabled. Unsupported browsers receive a clear, non-hanging error state.
+- **Hard binary input limits**: Files up to **50 MiB** (`52,428,800` bytes); AI prose audit/clean up to **2 MiB** (`2,097,152` bytes); local HTML markup scraper up to **2 MiB** (`2,097,152` bytes).
+- **Licensing & notices**: Released under the [MIT License](LICENSE); third-party library and SIL OFL 1.1 typeface notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -40,17 +40,21 @@ export function createLazyEntry<P>(rawLoad: LazyLoader<P>): LazyEntry<P> {
     return inflight;
   };
 
-  const Lazy = React.lazy(load);
+  let lazyComponent = React.lazy(load);
 
   const resetCache = (): void => {
     if (!resolved) {
       inflight = null;
+      // Recreate React.lazy wrapper so React clears its internal Rejected state on retry.
+      lazyComponent = React.lazy(load);
     }
   };
 
   return {
     load,
-    Lazy,
+    get Lazy() {
+      return lazyComponent;
+    },
     getResolved: () => resolved,
     resetCache,
   };

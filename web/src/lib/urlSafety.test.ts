@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   isTrustedPreviewUrl,
   redactUrlForDisplay,
-  safeFetchHtml,
   sanitizeDownloadFileName,
   sanitizeSafeHref,
   validatePublicHttpUrl,
@@ -90,138 +89,6 @@ describe("validatePublicHttpUrl (SSRF allow/block table)", () => {
       expect(res.reason).not.toContain("XYZ999");
       expect(res.reason).not.toContain("admin");
     }
-  });
-});
-
-describe("safeFetchHtml (mocked network SSRF, redirect, timeout, size, content-type)", () => {
-  it("fetches valid public HTML with credentials: omit, no-referrer, no-store, manual redirect", async () => {
-    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response("<!doctype html><html><title>OK</title></html>", {
-        status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      }),
-    );
-
-    const res = await safeFetchHtml("https://example.com/page", { fetchImpl: mockFetch });
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.html).toContain("<title>OK</title>");
-    }
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [, init] = mockFetch.mock.calls[0]!;
-    expect(init?.redirect).toBe("manual");
-    expect(init?.credentials).toBe("omit");
-    expect(init?.referrerPolicy).toBe("no-referrer");
-    expect(init?.cache).toBe("no-store");
-  });
-
-  it("blocks redirect hop pointing to private/metadata address without calling it", async () => {
-    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(null, {
-        status: 302,
-        headers: { location: "http://169.254.169.254/latest/meta-data/" },
-      }),
-    );
-
-    const res = await safeFetchHtml("https://example.com/start", { fetchImpl: mockFetch });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.reason).toMatch(/Blocked redirect/i);
-    }
-    // Must never issue a second fetch to the private Location target
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("enforces redirect hop limit cleanly", async () => {
-    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async () =>
-      new Response(null, {
-        status: 302,
-        headers: { location: "https://example.com/loop" },
-      }),
-    );
-
-    const res = await safeFetchHtml("https://example.com/loop", {
-      fetchImpl: mockFetch,
-      maxRedirects: 2,
-    });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.reason).toMatch(/redirect limit/i);
-    }
-    expect(mockFetch).toHaveBeenCalledTimes(3);
-  });
-
-  it("aborts and returns clean error on timeout", async () => {
-    const mockFetch = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
-      return new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          const err = new Error("Aborted");
-          err.name = "AbortError";
-          reject(err);
-        });
-      });
-    });
-
-    const res = await safeFetchHtml("https://example.com/slow", {
-      fetchImpl: mockFetch,
-      timeoutMs: 25,
-    });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.reason).toMatch(/timed out/i);
-      expect(res.reason).not.toContain("at ");
-    }
-  });
-
-  it("rejects non-HTML content-types before reading body", async () => {
-    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response('{"secret":"raw-body-must-not-leak"}', {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-
-    const res = await safeFetchHtml("https://example.com/api.json", { fetchImpl: mockFetch });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.reason).toMatch(/Content-Type/i);
-      expect(res.reason).not.toContain("raw-body-must-not-leak");
-    }
-  });
-
-  it("rejects oversized HTML via Content-Length and via streaming cap", async () => {
-    const oversizedHeaderFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response("<html></html>", {
-        status: 200,
-        headers: { "content-type": "text/html", "content-length": "99999999" },
-      }),
-    );
-    const r1 = await safeFetchHtml("https://example.com/huge", {
-      fetchImpl: oversizedHeaderFetch,
-      maxBytes: 1024,
-    });
-    expect(r1.ok).toBe(false);
-    if (!r1.ok) expect(r1.reason).toMatch(/exceeds/i);
-
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new Uint8Array(700).fill(65));
-        controller.enqueue(new Uint8Array(700).fill(66));
-        controller.close();
-      },
-    });
-    const streamingFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(stream, {
-        status: 200,
-        headers: { "content-type": "text/html" },
-      }),
-    );
-    const r2 = await safeFetchHtml("https://example.com/stream", {
-      fetchImpl: streamingFetch,
-      maxBytes: 1024,
-    });
-    expect(r2.ok).toBe(false);
-    if (!r2.ok) expect(r2.reason).toMatch(/streaming limit/i);
   });
 });
 
