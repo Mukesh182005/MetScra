@@ -1277,3 +1277,5 @@ export function FileWorkbench(props: FileWorkbenchProps) {
     </div>
   );
 }
+
+export default FileWorkbench;

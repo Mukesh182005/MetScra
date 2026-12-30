@@ -468,3 +468,5 @@ export function ToolsWorkspacePage({
     </div>
   );
 }
+
+export default ToolsWorkspacePage;

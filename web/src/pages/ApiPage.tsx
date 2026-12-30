@@ -552,3 +552,5 @@ export function ApiPage({ version }: { version: string }) {
     </div>
   );
 }
+
+export default ApiPage;

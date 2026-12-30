@@ -469,7 +469,7 @@ export function SamplesList({
   onSampleImage: () => Promise<void>;
   onMismatched: () => Promise<void>;
   onSampleText: () => Promise<void>;
-  onSampleHtml: () => boolean;
+  onSampleHtml: () => boolean | Promise<boolean>;
   onSampleAiHumanized?: () => Promise<void>;
 }) {
   const items = [

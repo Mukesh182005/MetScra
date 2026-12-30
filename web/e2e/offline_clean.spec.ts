@@ -129,22 +129,13 @@ test("inspects, cleans and downloads an image completely offline with zero netwo
   context,
 }) => {
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
 
   // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
   await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
   await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
   await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
-
-  const networkRequests: string[] = [];
-  page.on("request", (req) => {
-    const url = req.url();
-    if (!url.startsWith("blob:")) {
-      networkRequests.push(`${req.method()} ${url}`);
-    }
-  });
-  await context.setOffline(true);
 
   // Verify exact top navigation order: Inspect, Cleaner, Scraper (untouched!), Tools, API, Engine & CLI, Guides & Docs
   const navLabels = await page
@@ -161,12 +152,24 @@ test("inspects, cleans and downloads an image completely offline with zero netwo
     "Guides & Docs",
   ]);
 
-  // Navigate to Guides & Docs (How it works tab), then Inspect while offline.
+  // Navigate to Guides & Docs (How it works tab), then Inspect (which lazily loads the Rust/WASM worker), and prefetch Cleaner before going completely offline.
   await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
   await page.getByRole("tab", { name: /^How it works$/i }).click();
   await expect(page.getByRole("heading", { name: /Honest limits/i })).toBeVisible();
+  await page.locator("header").getByRole("button", { name: /^Cleaner$/i }).hover();
   await page.locator("header").getByRole("button", { name: /^Inspect$/i }).click();
   await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await page.waitForLoadState("networkidle");
+
+  const networkRequests: string[] = [];
+  page.on("request", (req) => {
+    const url = req.url();
+    if (!url.startsWith("blob:")) {
+      networkRequests.push(`${req.method()} ${url}`);
+    }
+  });
+  await context.setOffline(true);
 
   const planted = makePlantedPng();
   await page.getByTestId("file-input").setInputFiles({
@@ -217,13 +220,19 @@ test("renders hostile XSS metadata strictly as text and supports offline selecti
   context,
 }) => {
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
 
   // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
   await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
   await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
   await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
+
+  // Trigger intent prewarm on the Home dropzone and Guides & Docs nav before disconnecting the network.
+  await page.getByRole("button", { name: /Drop a file here/i }).hover();
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).hover();
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await page.waitForLoadState("networkidle");
 
   const networkRequests: string[] = [];
   page.on("request", (req) => {
@@ -303,7 +312,7 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   context,
 }) => {
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
 
   // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
   await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
@@ -311,20 +320,25 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
   await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
 
-  const networkRequests: string[] = [];
+  const externalRequests: string[] = [];
+  const offlineRequests: string[] = [];
+  let isOffline = false;
   page.on("request", (req) => {
-    if (!req.url().startsWith("blob:")) networkRequests.push(`${req.method()} ${req.url()}`);
+    const url = req.url();
+    if (url.startsWith("blob:")) return;
+    if (!url.startsWith("http://127.0.0.1:")) externalRequests.push(`${req.method()} ${url}`);
+    if (isOffline) offlineRequests.push(`${req.method()} ${url}`);
   });
-  await context.setOffline(true);
 
-  // 1. Offline specimen button: planted PNG runs through real Rust/Wasm engine
+  // 1. Offline specimen button: planted PNG runs through real Rust/Wasm engine (lazily loads FileWorkbench + WASM worker on first use)
   await page.getByRole("button", { name: /X-Ray & clean/i }).click();
   await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
   await expect(page.locator(".findings-list")).toContainText("TEST_AUTHOR");
   await page.getByTestId("clean-btn").click();
   await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
 
-  // 2. Local HTML Scraper (zero fetches + blocks http://localhost per T10 + verifies score edge cases)
+  // 2. Local HTML Scraper (zero external fetches + blocks http://localhost per T10 + verifies score edge cases)
   await page.locator("header").getByRole("button", { name: /^Scraper$/i }).click();
   await page.locator("#metscar-url").fill("http://localhost");
   await page.getByRole("button", { name: /Inspect markup/i }).click();
@@ -347,11 +361,15 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   // 2b. Unified 04 Tools single-page multi-option workspace (Image, PDF, Docs, Video, Audio, Text & AI)
   await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
   await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
-  // Verify all 6 categories live on this single page
+  await page.waitForLoadState("networkidle");
+
+  // Disconnect network completely while running Image Editor, MP4 Video cleaner, and AI Audit/Clean!
+  isOffline = true;
+  await context.setOffline(true);
+
   const categories = await page.getByTestId("tools-category-bar").getByRole("tab").allTextContents();
   expect(categories.map((c) => c.trim())).toEqual(["Image", "PDF", "Docs", "Video", "Audio", "Text & AI"]);
 
-  // Verify Phase B Image Metadata Editor works offline with XSS safety (T22 + T23)
   await page.getByTestId("tool-opt-image-editor").click();
   if (await page.getByRole("button", { name: /Change image/i }).count()) {
     await page.getByRole("button", { name: /Change image/i }).click();
@@ -367,7 +385,6 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByTestId("edit-result-status")).toContainText("EDIT VERIFIED");
   await expect(page.locator(".findings-list")).toContainText("<script>alert(1)</script>");
 
-  // Verify Phase E Video Suite is live (0 "Soon" badges across Video options) and strips MP4 GPS offline
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Video$/i }).click();
   await expect(page.getByTestId("tool-not-supported-yet")).toHaveCount(0);
   await page.getByTestId("tool-opt-video-remover").click();
@@ -382,7 +399,6 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
   await expect(page.getByTestId("after-empty")).toBeVisible();
 
-  // Switch to Text & AI right on the same page: detects AI-humanized text, shows %, sentence map, rewrites contrastive cadence & word diff, and blocks XSS
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Text & AI$/i }).click();
   await page.getByTestId("ai-sample-humanized-btn").click();
   await expect(page.getByTestId("ai-level-badge")).toContainText("HIGH AI SIGNALS");
@@ -404,7 +420,6 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   expect(cleanedText).not.toContain("not just about working harder");
   expect(cleanedText).not.toContain("\u202F");
 
-  // XSS safety in AI Audit: raw HTML pasted into prose renders strictly as text
   const xssProse =
     '<img src=x onerror="window.__aiXss=1"> Honestly, it\'s not just about code — it\'s about trust.';
   await page.getByTestId("ai-text-input").fill(xssProse);
@@ -412,6 +427,10 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByTestId("ai-findings-list")).toContainText("Contrastive Cadence");
   const aiXss = await page.evaluate(() => (window as unknown as { __aiXss?: number }).__aiXss);
   expect(aiXss).toBeUndefined();
+
+  expect(offlineRequests).toEqual([]);
+  isOffline = false;
+  await context.setOffline(false);
 
   // 3. Dedicated 05 API page (contains ONLY project APIs, keys policy, API files & contracts)
   await page.locator("header").getByRole("button", { name: /^API$/i }).click();
@@ -433,7 +452,7 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await page.getByRole("button", { name: /Reading magic bytes/i }).click();
   await expect(page.getByRole("heading", { name: /Reading magic bytes & hidden tails/i })).toBeVisible();
 
-  expect(networkRequests).toEqual([]);
+  expect(externalRequests).toEqual([]);
 });
 
 test("Fountain Placement + Wave transition handles desktop, mobile, rapid clicks, back/forward, reduced motion, and leaves zero orphan nodes or console errors", async ({
@@ -447,7 +466,7 @@ test("Fountain Placement + Wave transition handles desktop, mobile, rapid clicks
 
   await page.setViewportSize({ width: 1280, height: 840 });
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
 
   // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
   await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
@@ -536,7 +555,7 @@ test("Day / Night wavy ripple toggle works across pages, desktop & mobile, rapid
 
   await page.setViewportSize({ width: 1280, height: 840 });
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
 
   // 1. Default theme is day; toggle sits at top-right corner
   await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
@@ -638,16 +657,16 @@ test("cleans audio WAV metadata and deep-sanitizes PDF hazards offline with zero
   context,
 }) => {
   await page.goto("/");
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
   await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  await page.waitForLoadState("networkidle");
 
   const networkRequests: string[] = [];
   page.on("request", (req) => {
     if (!req.url().startsWith("blob:")) networkRequests.push(`${req.method()} ${req.url()}`);
   });
   await context.setOffline(true);
-
-  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
-  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
 
   // 1. Audio Suite: WAV bext/iXML stripped losslessly to PASS
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Audio$/i }).click();
@@ -675,4 +694,106 @@ test("cleans audio WAV metadata and deep-sanitizes PDF hazards offline with zero
   await expect(page.getByTestId("pdf-sanitize-result")).toContainText("PASS — No known risky fields found by MetScar");
 
   expect(networkRequests).toEqual([]);
+});
+
+test("Home initial load does not request WASM, engine worker, or secondary route chunks", async ({ page }) => {
+  const seenUrls: string[] = [];
+  page.on("request", (req) => {
+    seenUrls.push(req.url());
+  });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
+  await page.waitForTimeout(1000);
+
+  expect(seenUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
+  expect(seenUrls.some((u) => u.includes("engine.worker"))).toBe(false);
+  expect(
+    seenUrls.some((u) =>
+      /(ApiPage|EngineCliPage|ToolsWorkspacePage|ScraperPage|ReferencePage|GuidesPage|FileWorkbench)/i.test(u),
+    ),
+  ).toBe(false);
+  await expect(page.locator("footer")).toContainText("Loads on demand");
+});
+
+test("Inspect navigation lazily loads the route chunk and Rust/WASM worker to a usable state", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.locator("header").getByRole("button", { name: /^Inspect$/i }).click();
+  await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  await page.getByTestId("file-input").setInputFiles({
+    name: "lazy-check.png",
+    mimeType: "image/png",
+    buffer: makePlantedPng("LAZY_OK_AUTHOR"),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await expect(page.locator(".findings-list")).toContainText("LAZY_OK_AUTHOR");
+
+  // Direct URL entry to #/inspect in a fresh load also initializes cleanly
+  await page.goto("/#/inspect", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+  expect(consoleErrors).toEqual([]);
+});
+
+test("all main routes load via clicks, direct hash URLs, keyboard focus, back/forward, and reduced motion with zero console errors", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
+
+  const routeChecks: [RegExp, RegExp][] = [
+    [/^Inspect$/i, /^Inspect\.$/i],
+    [/^Cleaner$/i, /Clean & verify/i],
+    [/^Scraper$/i, /Audit page markup/i],
+    [/^Tools$/i, /All tools, one desk/i],
+    [/^API$/i, /Project APIs/i],
+    [/^Engine & CLI$/i, /The Engine, & native CLI/i],
+    [/^Guides & Docs$/i, /Guides & Docs/i],
+  ];
+
+  for (const [btnName, heading] of routeChecks) {
+    const btn = page.locator("header").getByRole("button", { name: btnName });
+    await btn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
+  }
+
+  await page.getByRole("tab", { name: /^How it works$/i }).click();
+  await expect(page.getByRole("heading", { name: /Honest limits/i })).toBeVisible();
+  await page.getByRole("tab", { name: /^Signatures$/i }).click();
+  await expect(page.getByRole("searchbox", { name: /Search signatures/i })).toBeVisible();
+  await page.getByRole("tab", { name: /^Field Guides$/i }).click();
+  await expect(page.getByRole("button", { name: /Reading magic bytes/i })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: /The Engine, & native CLI/i })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [hash, heading] of [
+    ["/#/api", /Project APIs/i],
+    ["/#/scraper", /Audit page markup/i],
+    ["/#/engine", /The Engine, & native CLI/i],
+    ["/#/docs", /Guides & Docs/i],
+    ["/#/home", /What is hiding in/i],
+  ] as const) {
+    await page.goto(hash, { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
+  }
+
+  expect(consoleErrors).toEqual([]);
 });

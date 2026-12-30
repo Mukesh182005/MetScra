@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { flushSync } from "react-dom";
 import { PAGES, type Page } from "./editorial";
 import { FountainController, getElementCenter, type SourcePoint, type ThemeMode } from "./fountainEngine";
+import { prefetchRoute } from "./routeRegistry";
 
 export type FountainContextValue = {
   /** Currently rendered page content. */
@@ -132,6 +133,10 @@ export function FountainTransitionProvider({
     (nextPage: Page, explicitEl?: HTMLElement | null, isPopState = false) => {
       // Clicking the current page does nothing (Step 1 requirement)
       if (nextPage === pageRef.current) return;
+
+      // Start loading the destination route chunk immediately so it resolves
+      // in parallel with the ~220ms outgoing collapse for a flicker-free handoff.
+      void prefetchRoute(nextPage);
 
       // Capture source BEFORE closing mobile menu or mutating DOM!
       const source = resolveSourcePoint(nextPage, explicitEl, isPopState);

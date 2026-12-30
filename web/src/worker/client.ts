@@ -99,9 +99,14 @@ export type CleanRun = {
   outputName: string;
 };
 
+export type WarmupResult =
+  | { ok: true; version: string }
+  | { ok: false; error: string };
+
 export class EngineClient {
   private worker: Worker | null = null;
   private nextId = 1;
+  private warmupInFlight: Promise<WarmupResult> | null = null;
   engineVersion = "";
 
   private spawn(): Worker {
@@ -114,12 +119,40 @@ export class EngineClient {
   restart(): void {
     this.worker?.terminate();
     this.worker = null;
+    this.warmupInFlight = null;
+  }
+
+  /**
+   * Deduplicated lazy worker + WASM warmup. Safe to call on hover, focus, or
+   * route mount; clears cached promise on failure so explicit retry works.
+   */
+  async warmupWithStatus(): Promise<WarmupResult> {
+    if (this.engineVersion && this.worker) {
+      return { ok: true, version: this.engineVersion };
+    }
+    if (this.warmupInFlight) {
+      return this.warmupInFlight;
+    }
+    const id = this.nextId++;
+    const run = this.send({ id, kind: "ping" }, [], "", 0).then<WarmupResult>((res) => {
+      if (res.ok && res.engineVersion) {
+        return { ok: true, version: res.engineVersion };
+      }
+      this.warmupInFlight = null;
+      return {
+        ok: false,
+        error: res.ok
+          ? "The local WebAssembly engine did not report a version."
+          : res.error || "Could not start the local WebAssembly engine.",
+      };
+    });
+    this.warmupInFlight = run;
+    return run;
   }
 
   async warmup(): Promise<string> {
-    const id = this.nextId++;
-    const res = await this.send({ id, kind: "ping" }, [], "", 0);
-    return res.ok ? res.engineVersion : "";
+    const res = await this.warmupWithStatus();
+    return res.ok ? res.version : "";
   }
 
   async inspect(file: File, options?: Partial<CleanOptions>): Promise<Report> {
@@ -262,7 +295,16 @@ export class EngineClient {
     _fileName: string,
     _size: number,
   ): Promise<WorkerResponse> {
-    const worker = this.spawn();
+    let worker: Worker;
+    try {
+      worker = this.spawn();
+    } catch (e) {
+      return Promise.resolve({
+        id: req.id,
+        ok: false,
+        error: `Could not start the local WebAssembly worker: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
     return new Promise<WorkerResponse>((resolve) => {
       const finish = (reply: WorkerResponse, crashed: boolean) => {
         clearTimeout(timer);

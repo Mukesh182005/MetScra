@@ -1,26 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowUpRight, Check, Menu, X } from "lucide-react";
-import { Faq, GlideTabs, Label, PageHero, SectionHead } from "./components/EditorialUI";
-import { FileWorkbench } from "./components/FileWorkbench";
+import { ArrowUpRight, Check, Menu, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Faq, Label } from "./components/EditorialUI";
+import { HomeDropzoneCard } from "./components/HomeDropzoneCard";
 import { InspectorCard, RecentCard, SamplesList } from "./components/InspectorSidebar";
+import { RouteErrorBoundary, RouteSkeletonFallback } from "./components/RouteBoundary";
 import { ThemeToggleSwitch } from "./components/ThemeToggleSwitch";
-import { WebScraperTool } from "./components/WebScraperTool";
 import type { AiCleanOptions } from "./generated/AiCleanOptions";
 import type { CleanOptions } from "./generated/CleanOptions";
 import type { MetadataEditPatch } from "./generated/MetadataEditPatch";
 import {
   FAQ_ITEMS,
   PAGES,
-  SAMPLE_AI_HUMANIZED,
-  SAMPLE_AI_RAW,
-  SAMPLE_HTML,
-  SAMPLE_TEXT,
-  buildFileExtras,
   defaultOptionForCategory,
-  makeSamplePlantedPng,
   nowLabel,
-  parseHtml,
   type DocsTab,
   type Page,
   type Scan,
@@ -28,6 +21,15 @@ import {
   type ToolOptionId,
 } from "./lib/editorial";
 import { FountainTransitionProvider, useFountainNavigation } from "./lib/FountainTransitionProvider";
+import {
+  FILE_WORKBENCH_ENTRY,
+  ROUTE_ENTRIES,
+  prefetchDocsTab,
+  prefetchFileWorkbench,
+  prefetchRoute,
+  resetRouteCache,
+  shouldPrewarmEngineForRoute,
+} from "./lib/routeRegistry";
 import type { AppTheme } from "./lib/themeRippleConfig";
 import { ThemeRippleController } from "./lib/themeRippleEngine";
 import { MAX_FILE_BYTES, errorReport, fileTypeLabel, formatBytes } from "./lib/status";
@@ -41,10 +43,6 @@ import {
   ToolsSuiteDirectory,
   Workflow,
 } from "./pages/HomeShowcase";
-import { ApiPage } from "./pages/ApiPage";
-import { EngineCliPage } from "./pages/SecondaryPages";
-import { ToolsWorkspacePage } from "./pages/ToolsWorkspacePage";
-import { UnifiedDocsPage } from "./pages/UnifiedDocsPage";
 import { DEFAULT_AI_CLEAN_OPTIONS, EngineClient } from "./worker/client";
 
 function makeLocalId(): string {
@@ -117,6 +115,7 @@ function AppShell({
 
   const engine = useMemo(() => new EngineClient(), []);
   const [engineVer, setEngineVer] = useState("");
+  const [engineError, setEngineError] = useState("");
   const navTrackRef = useRef<HTMLElement>(null);
   const navBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [navBar, setNavBar] = useState({ left: 0, width: 0, visible: false });
@@ -140,38 +139,122 @@ function AppShell({
   const [docsTab, setDocsTab] = useState<DocsTab>("guides");
   const [copied, setCopied] = useState("");
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const prewarmEngine = useCallback(() => {
+    void engine.warmupWithStatus().then((res) => {
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        setEngineVer(res.version);
+        setEngineError("");
+      } else {
+        setEngineError(res.error);
+      }
+    });
+  }, [engine]);
+
+  const retryEngine = useCallback(() => {
+    engine.restart();
+    setEngineError("");
+    prewarmEngine();
+  }, [engine, prewarmEngine]);
+
+  const handleRouteIntent = useCallback(
+    (targetPage: Page) => {
+      void prefetchRoute(targetPage);
+      if (shouldPrewarmEngineForRoute(targetPage)) {
+        prewarmEngine();
+      }
+    },
+    [prewarmEngine],
+  );
+
+  const handleHomeDropzoneIntent = useCallback(() => {
+    void prefetchFileWorkbench();
+    prewarmEngine();
+  }, [prewarmEngine]);
+
   const openTool = useCallback(
     (cat: ToolCategory, opt?: ToolOptionId, sourceEl?: HTMLElement | null) => {
       setToolCategory(cat);
       setToolOption(opt ?? defaultOptionForCategory(cat));
+      handleRouteIntent("tools");
       navigate("tools", sourceEl);
     },
-    [navigate],
+    [handleRouteIntent, navigate],
   );
 
   const openDocs = useCallback(
     (tab: DocsTab, sourceEl?: HTMLElement | null) => {
       setDocsTab(tab);
+      void prefetchRoute("docs");
+      void prefetchDocsTab(tab);
       navigate("docs", sourceEl);
     },
     [navigate],
   );
   const [exportMsg, setExportMsg] = useState("");
   const [homeFaq, setHomeFaq] = useState(-1);
-  const [par, setPar] = useState({ x: 0, y: 0 });
+  const parallaxSectionRef = useRef<HTMLElement | null>(null);
+  const parallaxRafRef = useRef<number | null>(null);
+  const parallaxTargetRef = useRef({ x: 0, y: 0 });
   const [menuOrigin, setMenuOrigin] = useState("calc(100% - 56px) 44px");
   const [boot, setBoot] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [bootGone, setBootGone] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
+  // Lazy engine prewarm on workbench routes (Inspect, Cleaner, Tools, Scraper) — NEVER on Home initial load.
   useEffect(() => {
-    let active = true;
-    void engine.warmup().then((v) => {
-      if (active && v) setEngineVer(v);
-    });
+    if (shouldPrewarmEngineForRoute(page)) {
+      prewarmEngine();
+      if (page === "inspect" || page === "cleaner" || page === "tools") {
+        void import("./lib/fileSamples").catch(() => undefined);
+      }
+    }
+  }, [page, prewarmEngine]);
+
+  // Cancel any pending rAF parallax write on unmount.
+  useEffect(() => {
     return () => {
-      active = false;
+      if (parallaxRafRef.current !== null) {
+        cancelAnimationFrame(parallaxRafRef.current);
+        parallaxRafRef.current = null;
+      }
     };
-  }, [engine]);
+  }, []);
+
+  const scheduleParallaxUpdate = useCallback((nx: number, ny: number) => {
+    parallaxTargetRef.current.x = nx;
+    parallaxTargetRef.current.y = ny;
+    if (parallaxRafRef.current !== null) return;
+    parallaxRafRef.current = requestAnimationFrame(() => {
+      parallaxRafRef.current = null;
+      const el = parallaxSectionRef.current;
+      if (!el) return;
+      el.style.setProperty("--par-x", parallaxTargetRef.current.x.toFixed(4));
+      el.style.setProperty("--par-y", parallaxTargetRef.current.y.toFixed(4));
+    });
+  }, []);
+
+  const handleParallaxMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (!window.matchMedia("(pointer: fine)").matches) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      scheduleParallaxUpdate((e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5);
+    },
+    [scheduleParallaxUpdate],
+  );
+
+  const handleParallaxLeave = useCallback(() => {
+    scheduleParallaxUpdate(0, 0);
+  }, [scheduleParallaxUpdate]);
 
   useEffect(() => {
     if (!boot) return;
@@ -381,10 +464,15 @@ function AppShell({
       }
 
       setBusy(`Inspecting ${file.name} in Rust WebAssembly worker…`);
+      void prefetchFileWorkbench();
       try {
-        const report = await engine.inspect(file, { remove_joiners: nextRemoveJoiners });
+        const [report, { buildFileExtras }] = await Promise.all([
+          engine.inspect(file, { remove_joiners: nextRemoveJoiners }),
+          import("./lib/fileSamples"),
+        ]);
         if (seq !== fileOpSeqRef.current) return;
         if (engine.engineVersion && !engineVer) setEngineVer(engine.engineVersion);
+        if (engineError && engine.engineVersion) setEngineError("");
         const isImage = report.file_type === "jpeg" || report.file_type === "png";
         const { extras, previewUrl: pv } = await buildFileExtras(file, isImage && report.errors.length === 0);
         if (seq !== fileOpSeqRef.current) {
@@ -443,7 +531,7 @@ function AppShell({
         if (seq === fileOpSeqRef.current) setBusy("");
       }
     },
-    [engine, engineVer, page, registerScan, toolCategory],
+    [engine, engineError, engineVer, page, registerScan, toolCategory],
   );
 
   const handleToggleJoiners = useCallback(
@@ -609,20 +697,28 @@ function AppShell({
   );
 
   const loadSampleAiHumanized = useCallback(async () => {
+    const { SAMPLE_AI_HUMANIZED } = await import("./lib/fileSamples");
     setAiText(SAMPLE_AI_HUMANIZED);
     setToolCategory("text");
     setToolOption("text-ai-audit");
-    if (page !== "tools") navigate("tools");
+    if (page !== "tools") {
+      handleRouteIntent("tools");
+      navigate("tools");
+    }
     await handleAuditAi(SAMPLE_AI_HUMANIZED);
-  }, [handleAuditAi, navigate, page]);
+  }, [handleAuditAi, handleRouteIntent, navigate, page]);
 
   const loadSampleAiRaw = useCallback(async () => {
+    const { SAMPLE_AI_RAW } = await import("./lib/fileSamples");
     setAiText(SAMPLE_AI_RAW);
     setToolCategory("text");
     setToolOption("text-ai-audit");
-    if (page !== "tools") navigate("tools");
+    if (page !== "tools") {
+      handleRouteIntent("tools");
+      navigate("tools");
+    }
     await handleAuditAi(SAMPLE_AI_RAW);
-  }, [handleAuditAi, navigate, page]);
+  }, [handleAuditAi, handleRouteIntent, navigate, page]);
 
   const clearAiAudit = useCallback(() => {
     setAiText("");
@@ -631,7 +727,7 @@ function AppShell({
 
   /* ---------------- Local HTML Markup Scraper (zero fetches) ---------------- */
   const runScrape = useCallback(
-    (sourceHtml: string, sourceUrl: string) => {
+    async (sourceHtml: string, sourceUrl: string) => {
       const trimmedUrl = sourceUrl.trim();
       if (trimmedUrl) {
         const blockedLocal =
@@ -657,6 +753,7 @@ function AppShell({
       setWebNotice("");
       setBusy("Parsing HTML markup locally…");
       try {
+        const { parseHtml } = await import("./lib/htmlScraper");
         const web = parseHtml(sourceHtml, sourceUrl.trim());
         const warnings = web.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.note}`);
         registerScan({
@@ -680,25 +777,30 @@ function AppShell({
   );
 
   /* ---------------- Offline Specimens ---------------- */
-  const loadSampleHtml = useCallback(() => {
+  const loadSampleHtml = useCallback(async () => {
+    const { SAMPLE_HTML } = await import("./lib/htmlScraper");
     setHtml(SAMPLE_HTML);
     setUrl("https://fieldnotes.example/journal/printed-map");
+    handleRouteIntent("scraper");
     navigate("scraper");
     return runScrape(SAMPLE_HTML, "https://fieldnotes.example/journal/printed-map");
-  }, [navigate, runScrape]);
+  }, [handleRouteIntent, navigate, runScrape]);
 
   const loadSampleText = useCallback(async () => {
+    const { SAMPLE_TEXT } = await import("./lib/fileSamples");
     if (page !== "home" && page !== "inspect" && page !== "cleaner") navigate("inspect");
     await handlePickFile(new File([SAMPLE_TEXT], "field-notes.txt", { type: "text/plain", lastModified: Date.now() }));
   }, [handlePickFile, navigate, page]);
 
   const loadSampleImage = useCallback(async () => {
+    const { makeSamplePlantedPng } = await import("./lib/fileSamples");
     if (page !== "home" && page !== "inspect" && page !== "cleaner") navigate("inspect");
     const f = await makeSamplePlantedPng("north-ridge-plate.png", "image/png");
     await handlePickFile(f);
   }, [handlePickFile, navigate, page]);
 
   const loadMismatched = useCallback(async () => {
+    const { makeSamplePlantedPng } = await import("./lib/fileSamples");
     if (page !== "home" && page !== "inspect" && page !== "cleaner") navigate("inspect");
     const f = await makeSamplePlantedPng("holiday-photo.jpg", "image/jpeg");
     await handlePickFile(f);
@@ -814,7 +916,7 @@ function AppShell({
             <div className="boot-line h-full w-full bg-[var(--vermilion)]" />
           </div>
           <p className="mt-4 font-mono-d text-[10px] uppercase tracking-[0.22em] text-[var(--ink-3)]">
-            Starting local Rust Wasm engine
+            Offline Rust WebAssembly · Zero uploads
           </p>
         </div>
       )}
@@ -867,6 +969,8 @@ function AppShell({
                   registerNavElement(p.id, el);
                 }}
                 type="button"
+                onPointerEnter={() => handleRouteIntent(p.id)}
+                onFocus={() => handleRouteIntent(p.id)}
                 onClick={(e) => navigate(p.id, e.currentTarget)}
                 aria-current={activeNavPage === p.id ? "page" : undefined}
                 className={`relative shrink-0 whitespace-nowrap py-1.5 transition-colors duration-200 ${
@@ -987,23 +1091,27 @@ function AppShell({
                   copy, and re-scans every output before offering a download.
                 </p>
                 <div className="mt-8 flex flex-wrap justify-center gap-3">
-                  <button
-                    type="button"
-                    data-magnetic
-                    data-fountain-item
-                    onClick={(e) => navigate("inspect", e.currentTarget)}
-                    className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-7 py-4 text-[14px] font-bold text-[var(--paper)] shadow-[var(--shadow-soft)]"
-                  >
-                    Inspect a file <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    data-fountain-item
-                    onClick={(e) => navigate("cleaner", e.currentTarget)}
-                    className="btn-fill btn-ink inline-flex items-center gap-2 border border-[var(--line-strong)] bg-[var(--surface)] px-7 py-[15px] text-[14px] font-bold"
-                  >
-                    Open Cleaner
-                  </button>
+                <button
+                  type="button"
+                  data-magnetic
+                  data-fountain-item
+                  onPointerEnter={() => handleRouteIntent("inspect")}
+                  onFocus={() => handleRouteIntent("inspect")}
+                  onClick={(e) => navigate("inspect", e.currentTarget)}
+                  className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-7 py-4 text-[14px] font-bold text-[var(--paper)] shadow-[var(--shadow-soft)]"
+                >
+                  Inspect a file <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-fountain-item
+                  onPointerEnter={() => handleRouteIntent("cleaner")}
+                  onFocus={() => handleRouteIntent("cleaner")}
+                  onClick={(e) => navigate("cleaner", e.currentTarget)}
+                  className="btn-fill btn-ink inline-flex items-center gap-2 border border-[var(--line-strong)] bg-[var(--surface)] px-7 py-[15px] text-[14px] font-bold"
+                >
+                  Open Cleaner
+                </button>
                 </div>
               </div>
               <dl className="relative mx-auto mt-14 grid max-w-[880px] grid-cols-2 gap-x-6 gap-y-6 text-left font-mono-d lg:grid-cols-4">
@@ -1021,15 +1129,12 @@ function AppShell({
               </dl>
             </section>
 
-            {/* Live Instrument Window with Floating Parallax Cards */}
+            {/* Live Instrument Window with Floating Parallax Cards (rAF + CSS custom properties, 0 React re-renders) */}
             <section
+              ref={parallaxSectionRef}
               className="relative pb-24"
-              onPointerMove={(e) => {
-                if (!window.matchMedia("(pointer: fine)").matches) return;
-                const r = e.currentTarget.getBoundingClientRect();
-                setPar({ x: (e.clientX - r.left) / r.width - 0.5, y: (e.clientY - r.top) / r.height - 0.5 });
-              }}
-              onPointerLeave={() => setPar({ x: 0, y: 0 })}
+              onPointerMove={handleParallaxMove}
+              onPointerLeave={handleParallaxLeave}
             >
               {!current && (
                 <>
@@ -1037,7 +1142,8 @@ function AppShell({
                     aria-hidden="true"
                     className="pointer-events-none absolute -left-10 top-24 z-20 hidden 2xl:block"
                     style={{
-                      transform: `perspective(700px) translate(${par.x * -14}px, ${par.y * -10}px) rotateX(${par.y * -7}deg) rotateY(${par.x * 7}deg)`,
+                      transform:
+                        "perspective(700px) translate(calc(var(--par-x, 0) * -14px), calc(var(--par-y, 0) * -10px)) rotateX(calc(var(--par-y, 0) * -7deg)) rotateY(calc(var(--par-x, 0) * 7deg))",
                       transition: "transform .4s cubic-bezier(.22,1,.36,1)",
                     }}
                   >
@@ -1052,7 +1158,8 @@ function AppShell({
                     aria-hidden="true"
                     className="pointer-events-none absolute -right-10 top-64 z-20 hidden 2xl:block"
                     style={{
-                      transform: `perspective(700px) translate(${par.x * 18}px, ${par.y * 12}px) rotateX(${par.y * -7}deg) rotateY(${par.x * 7}deg)`,
+                      transform:
+                        "perspective(700px) translate(calc(var(--par-x, 0) * 18px), calc(var(--par-y, 0) * 12px)) rotateX(calc(var(--par-y, 0) * -7deg)) rotateY(calc(var(--par-x, 0) * 7deg))",
                       transition: "transform .4s cubic-bezier(.22,1,.36,1)",
                     }}
                   >
@@ -1069,7 +1176,8 @@ function AppShell({
                     aria-hidden="true"
                     className="pointer-events-none absolute -left-8 bottom-40 z-20 hidden 2xl:block"
                     style={{
-                      transform: `perspective(700px) translate(${par.x * 10}px, ${par.y * -14}px) rotateX(${par.y * 6}deg) rotateY(${par.x * -6}deg)`,
+                      transform:
+                        "perspective(700px) translate(calc(var(--par-x, 0) * 10px), calc(var(--par-y, 0) * -14px)) rotateX(calc(var(--par-y, 0) * 6deg)) rotateY(calc(var(--par-x, 0) * -6deg))",
                       transition: "transform .4s cubic-bezier(.22,1,.36,1)",
                     }}
                   >
@@ -1105,28 +1213,52 @@ function AppShell({
                 </div>
                 <div className="grid gap-12 p-5 sm:p-8 lg:grid-cols-12 lg:gap-0">
                   <div className="relative min-w-0 lg:col-span-7 lg:pr-10">
-                    <FileWorkbench
-                      mode="combined"
-                      file={activeFile}
-                      report={activeFileReport}
-                      extras={activeFileExtras}
-                      cleanOutcome={activeCleanOutcome}
-                      previewUrl={previewUrl}
-                      dragging={dragging}
-                      setDragging={setDragging}
-                      busy={busy}
-                      fileError={fileError}
-                      removeJoiners={removeJoiners}
-                      copied={copied}
-                      setCopied={setCopied}
-                      onPickFile={(f) => void handlePickFile(f)}
-                      onToggleJoiners={(next) => void handleToggleJoiners(next)}
-                      onClean={(opts) => void handleClean(opts)}
-                      onBackToInspection={handleBackToInspection}
-                      onReset={resetFileWorkbench}
-                      onOpenCleaner={(el) => navigate("cleaner", el)}
-                      onOpenInspect={(el) => navigate("inspect", el)}
-                    />
+                    {activeFileReport || activeCleanOutcome ? (
+                      <RouteErrorBoundary
+                        resetKey="home-workbench"
+                        label="file workbench"
+                        onRetry={() => FILE_WORKBENCH_ENTRY.resetCache()}
+                      >
+                        <Suspense fallback={<RouteSkeletonFallback label="Loading file workbench" />}>
+                          {(() => {
+                            const Workbench = FILE_WORKBENCH_ENTRY.getResolved() ?? FILE_WORKBENCH_ENTRY.Lazy;
+                            return (
+                              <Workbench
+                                mode="combined"
+                                file={activeFile}
+                                report={activeFileReport}
+                                extras={activeFileExtras}
+                                cleanOutcome={activeCleanOutcome}
+                                previewUrl={previewUrl}
+                                dragging={dragging}
+                                setDragging={setDragging}
+                                busy={busy}
+                                fileError={fileError}
+                                removeJoiners={removeJoiners}
+                                copied={copied}
+                                setCopied={setCopied}
+                                onPickFile={(f) => void handlePickFile(f)}
+                                onToggleJoiners={(next) => void handleToggleJoiners(next)}
+                                onClean={(opts) => void handleClean(opts)}
+                                onBackToInspection={handleBackToInspection}
+                                onReset={resetFileWorkbench}
+                                onOpenCleaner={(el) => navigate("cleaner", el)}
+                                onOpenInspect={(el) => navigate("inspect", el)}
+                              />
+                            );
+                          })()}
+                        </Suspense>
+                      </RouteErrorBoundary>
+                    ) : (
+                      <HomeDropzoneCard
+                        dragging={dragging}
+                        setDragging={setDragging}
+                        busy={busy}
+                        fileError={fileError}
+                        onPickFile={(f) => void handlePickFile(f)}
+                        onIntent={handleHomeDropzoneIntent}
+                      />
+                    )}
                     <div className="mt-14">
                       <Label>Offline specimens</Label>
                       <div className="mt-4">
@@ -1166,365 +1298,216 @@ function AppShell({
           </div>
         )}
 
-        {page === "inspect" && (
-          <div>
-            <PageHero
-              num="01"
-              kicker="Inspect & Full X-Ray"
-              title={
-                <>
-                  Inspect<span className="text-[var(--vermilion)]">.</span>
-                </>
-              }
-              lede="Scrutinize every single part of a file — magic bytes, SHA-256, 64-byte hex header, EXIF/XMP/IPTC, PDF objects & hidden layers, DOCX entries, embedded images, and safe text previews."
-              right={
-                <div className="mt-6">
-                  <GlideTabs
-                    ariaLabel="Tool mode"
-                    semantics="tab"
-                    value="inspect"
-                    options={[
-                      { id: "inspect", label: "Inspect" },
-                      { id: "cleaner", label: "Cleaner" },
-                      { id: "scraper", label: "Scraper" },
-                      { id: "tools", label: "Tools" },
-                    ]}
-                    onChange={(id) => navigate(id as Page)}
-                    btnClassName="px-3.5 py-2.5 text-[12px]"
-                  />
-                  <p className="mt-4 font-mono-d text-[11px] uppercase tracking-[0.16em] text-[var(--ink-3)]">
-                    Read-only X-Ray · Rust WebAssembly Worker
-                  </p>
-                </div>
-              }
-            />
-            <section className="relative grid gap-12 pb-20 lg:grid-cols-12 lg:gap-0">
-              <div className="relative min-w-0 lg:col-span-7 lg:pr-12">
-                <div data-fountain-item>
-                  <FileWorkbench
-                    mode="inspect"
-                    file={activeFile}
-                    report={activeFileReport}
-                    extras={activeFileExtras}
-                    cleanOutcome={activeCleanOutcome}
-                    previewUrl={previewUrl}
-                    dragging={dragging}
-                    setDragging={setDragging}
-                    busy={busy}
-                    fileError={fileError}
-                    removeJoiners={removeJoiners}
-                    copied={copied}
-                    setCopied={setCopied}
-                    onPickFile={(f) => void handlePickFile(f)}
-                    onToggleJoiners={(next) => void handleToggleJoiners(next)}
-                    onClean={(opts) => void handleClean(opts)}
-                    onBackToInspection={handleBackToInspection}
-                    onReset={resetFileWorkbench}
-                    onOpenCleaner={(el) => navigate("cleaner", el)}
-                  />
-                </div>
-                <div data-fountain-item className="mt-16">
-                  <Label>Offline specimens</Label>
-                  <div className="mt-4">
-                    <SamplesList
+        {engineError && page !== "home" && (
+          <div
+            role="alert"
+            data-testid="engine-load-error"
+            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--bad)] bg-[var(--tint-bad)] px-5 py-4 text-[13.5px] text-[var(--ink)]"
+          >
+            <span className="flex items-center gap-2.5 text-[var(--bad)]">
+              <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{engineError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={retryEngine}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2 text-[12px] font-bold text-[var(--paper)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Retry engine
+            </button>
+          </div>
+        )}
+
+        {page !== "home" && (
+          <RouteErrorBoundary
+            resetKey={page}
+            label={PAGES.find((p) => p.id === page)?.name ?? page}
+            onRetry={() => resetRouteCache(page)}
+          >
+            <Suspense
+              fallback={<RouteSkeletonFallback label={`Loading ${PAGES.find((p) => p.id === page)?.name ?? page}`} />}
+            >
+              {page === "inspect" &&
+                (() => {
+                  const InspectComp = ROUTE_ENTRIES.inspect.getResolved() ?? ROUTE_ENTRIES.inspect.Lazy;
+                  return (
+                    <InspectComp
+                      navigate={navigate}
+                      onPrefetchRoute={handleRouteIntent}
+                      file={activeFile}
+                      report={activeFileReport}
+                      extras={activeFileExtras}
+                      cleanOutcome={activeCleanOutcome}
+                      previewUrl={previewUrl}
+                      dragging={dragging}
+                      setDragging={setDragging}
+                      busy={busy}
+                      fileError={fileError}
+                      removeJoiners={removeJoiners}
+                      copied={copied}
+                      setCopied={setCopied}
+                      onPickFile={(f) => void handlePickFile(f)}
+                      onToggleJoiners={(next) => void handleToggleJoiners(next)}
+                      onClean={(opts) => void handleClean(opts)}
+                      onBackToInspection={handleBackToInspection}
+                      onReset={resetFileWorkbench}
                       onSampleImage={loadSampleImage}
                       onMismatched={loadMismatched}
                       onSampleText={loadSampleText}
                       onSampleHtml={loadSampleHtml}
-                    />
-                  </div>
-                </div>
-              </div>
-              <aside className="min-w-0 lg:col-span-5 lg:border-l lg:border-[var(--line-strong)] lg:pl-12">
-                <div className="space-y-8 lg:sticky" style={{ top: "calc(var(--safe-area-inset-top) + 104px)" }}>
-                  <div data-fountain-item>
-                    <InspectorCard
                       current={current}
-                      busy={busy}
-                      copied={copied}
-                      setCopied={setCopied}
+                      recent={recent}
                       exportMsg={exportMsg}
                       setExportMsg={setExportMsg}
                       reportJson={reportJson}
                       downloadJson={downloadJson}
-                    />
-                  </div>
-                  <div data-fountain-item>
-                    <RecentCard
-                      recent={recent}
-                      currentId={current?.localId}
-                      onReopen={reopenScan}
+                      onReopenScan={reopenScan}
                       onClearSession={clearSession}
                     />
-                  </div>
-                </div>
-              </aside>
-            </section>
-            <section className="border-t border-[var(--line-strong)] py-20">
-              <SectionHead
-                no="01.1"
-                kicker="Method"
-                title={
-                  <>
-                    Magic bytes vs <em className="italic">extension</em>
-                  </>
-                }
-              />
-              <div className="mt-12 grid gap-12 md:grid-cols-2">
-                <div>
-                  <p className="font-mono-d text-[13px] leading-loose">
-                    <span className="text-[var(--accent-ink)]">89 50 4E 47</span> 0D 0A 1A 0A
-                    <br />
-                    <span className="text-[var(--ink-3)]">└─ PNG, whatever the filename claims</span>
-                  </p>
-                  <p className="mt-6 max-w-[56ch] text-[15px] leading-[1.85] text-[var(--ink-2)]">
-                    An extension is only a label. MetScar identifies every file strictly from its opening bytes and
-                    structure, warns whenever the name disagrees with the contents, and inspects every hidden block.
-                  </p>
-                </div>
-                <div>
-                  <p className="max-w-[56ch] text-[15px] leading-[1.85] text-[var(--ink-2)]">
-                    Once you finish inspecting, open <strong>02 Cleaner</strong> to see every cleanable field gathered
-                    in one list and clear all removable details into a freshly verified copy.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={(e) => navigate("cleaner", e.currentTarget)}
-                    className="btn-fill btn-ink mt-7 inline-flex items-center gap-2 border border-[var(--ink)] px-6 py-3.5 text-[13px] font-bold"
-                  >
-                    Go to Cleaner <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
+                  );
+                })()}
 
-        {page === "cleaner" && (
-          <div>
-            <PageHero
-              num="02"
-              kicker="Cleaner & Proof"
-              title={
-                <>
-                  Clean &amp; <em className="italic">verify</em>
-                  <span className="text-[var(--vermilion)]">.</span>
-                </>
-              }
-              lede="Every cleanable metadata tag and hidden trace found in your file is listed right here. Click Clear all things to strip all cleanable data into a re-scanned copy."
-              right={
-                <div className="mt-6">
-                  <GlideTabs
-                    ariaLabel="Tool mode"
-                    semantics="tab"
-                    value="cleaner"
-                    options={[
-                      { id: "inspect", label: "Inspect" },
-                      { id: "cleaner", label: "Cleaner" },
-                      { id: "scraper", label: "Scraper" },
-                      { id: "tools", label: "Tools" },
-                    ]}
-                    onChange={(id) => navigate(id as Page)}
-                    btnClassName="px-3.5 py-2.5 text-[12px]"
-                  />
-                  <p className="mt-4 font-mono-d text-[11px] uppercase tracking-[0.16em] text-[var(--ink-3)]">
-                    Re-scanned before download · Zero uploads
-                  </p>
-                </div>
-              }
-            />
-            <section className="relative grid gap-12 pb-20 lg:grid-cols-12 lg:gap-0">
-              <div className="relative min-w-0 lg:col-span-7 lg:pr-12">
-                <div data-fountain-item>
-                  <FileWorkbench
-                    mode="clean"
-                    file={activeFile}
-                    report={activeFileReport}
-                    extras={activeFileExtras}
-                    cleanOutcome={activeCleanOutcome}
-                    previewUrl={previewUrl}
-                    dragging={dragging}
-                    setDragging={setDragging}
-                    busy={busy}
-                    fileError={fileError}
-                    removeJoiners={removeJoiners}
-                    copied={copied}
-                    setCopied={setCopied}
-                    onPickFile={(f) => void handlePickFile(f)}
-                    onToggleJoiners={(next) => void handleToggleJoiners(next)}
-                    onClean={(opts) => void handleClean(opts)}
-                    onBackToInspection={handleBackToInspection}
-                    onReset={resetFileWorkbench}
-                    onOpenInspect={(el) => navigate("inspect", el)}
-                  />
-                </div>
-                <div data-fountain-item className="mt-16">
-                  <Label>Offline specimens</Label>
-                  <div className="mt-4">
-                    <SamplesList
+              {page === "cleaner" &&
+                (() => {
+                  const CleanerComp = ROUTE_ENTRIES.cleaner.getResolved() ?? ROUTE_ENTRIES.cleaner.Lazy;
+                  return (
+                    <CleanerComp
+                      navigate={navigate}
+                      onPrefetchRoute={handleRouteIntent}
+                      file={activeFile}
+                      report={activeFileReport}
+                      extras={activeFileExtras}
+                      cleanOutcome={activeCleanOutcome}
+                      previewUrl={previewUrl}
+                      dragging={dragging}
+                      setDragging={setDragging}
+                      busy={busy}
+                      fileError={fileError}
+                      removeJoiners={removeJoiners}
+                      copied={copied}
+                      setCopied={setCopied}
+                      onPickFile={(f) => void handlePickFile(f)}
+                      onToggleJoiners={(next) => void handleToggleJoiners(next)}
+                      onClean={(opts) => void handleClean(opts)}
+                      onBackToInspection={handleBackToInspection}
+                      onReset={resetFileWorkbench}
                       onSampleImage={loadSampleImage}
                       onMismatched={loadMismatched}
                       onSampleText={loadSampleText}
                       onSampleHtml={loadSampleHtml}
-                    />
-                  </div>
-                </div>
-              </div>
-              <aside className="min-w-0 lg:col-span-5 lg:border-l lg:border-[var(--line-strong)] lg:pl-12">
-                <div className="space-y-8 lg:sticky" style={{ top: "calc(var(--safe-area-inset-top) + 104px)" }}>
-                  <div data-fountain-item>
-                    <InspectorCard
                       current={current}
+                      recent={recent}
+                      exportMsg={exportMsg}
+                      setExportMsg={setExportMsg}
+                      reportJson={reportJson}
+                      downloadJson={downloadJson}
+                      onReopenScan={reopenScan}
+                      onClearSession={clearSession}
+                    />
+                  );
+                })()}
+
+              {page === "scraper" &&
+                (() => {
+                  const ScraperComp = ROUTE_ENTRIES.scraper.getResolved() ?? ROUTE_ENTRIES.scraper.Lazy;
+                  return (
+                    <ScraperComp
+                      navigate={navigate}
+                      web={current?.kind === "web" ? current.web : undefined}
+                      url={url}
+                      setUrl={setUrl}
+                      html={html}
+                      setHtml={setHtml}
+                      webNotice={webNotice}
+                      setWebNotice={setWebNotice}
                       busy={busy}
+                      onScrape={runScrape}
+                      onLoadSampleHtml={loadSampleHtml}
+                      current={current}
+                      recent={recent}
                       copied={copied}
                       setCopied={setCopied}
                       exportMsg={exportMsg}
                       setExportMsg={setExportMsg}
                       reportJson={reportJson}
                       downloadJson={downloadJson}
-                    />
-                  </div>
-                  <div data-fountain-item>
-                    <RecentCard
-                      recent={recent}
-                      currentId={current?.localId}
-                      onReopen={reopenScan}
+                      onReopenScan={reopenScan}
                       onClearSession={clearSession}
                     />
-                  </div>
-                </div>
-              </aside>
-            </section>
-          </div>
-        )}
+                  );
+                })()}
 
-        {page === "scraper" && (
-          <div>
-            <PageHero
-              num="03"
-              kicker="Markup Scraper"
-              title={
-                <>
-                  <em className="italic">Audit</em> page markup<span className="text-[var(--vermilion)]">.</span>
-                </>
-              }
-              lede="Paste any page's HTML source to inventory title, canonical, Open Graph, Twitter Card and JSON-LD tags locally via DOMParser — zero network fetches."
-              right={
-                <div className="mt-6">
-                  <GlideTabs
-                    ariaLabel="Tool mode"
-                    semantics="tab"
-                    value="scraper"
-                    options={[
-                      { id: "inspect", label: "Inspect" },
-                      { id: "cleaner", label: "Cleaner" },
-                      { id: "scraper", label: "Scraper" },
-                      { id: "tools", label: "Tools" },
-                    ]}
-                    onChange={(id) => navigate(id as Page)}
-                    btnClassName="px-3.5 py-2.5 text-[12px]"
-                  />
-                  <p className="mt-4 font-mono-d text-[11px] uppercase tracking-[0.16em] text-[var(--ink-3)]">
-                    Local DOMParser · Offline
-                  </p>
-                </div>
-              }
-            />
-            <section className="relative grid gap-12 pb-20 lg:grid-cols-12 lg:gap-0">
-              <div className="relative min-w-0 lg:col-span-7 lg:pr-12">
-                <div data-fountain-item>
-                  <WebScraperTool
-                    web={current?.kind === "web" ? current.web : undefined}
-                    url={url}
-                    setUrl={setUrl}
-                    html={html}
-                    setHtml={setHtml}
-                    webNotice={webNotice}
-                    setWebNotice={setWebNotice}
-                    busy={busy}
-                    onScrape={runScrape}
-                    onLoadSampleHtml={loadSampleHtml}
-                  />
-                </div>
-              </div>
-              <aside className="min-w-0 lg:col-span-5 lg:border-l lg:border-[var(--line-strong)] lg:pl-12">
-                <div className="space-y-8 lg:sticky" style={{ top: "calc(var(--safe-area-inset-top) + 104px)" }}>
-                  <div data-fountain-item>
-                    <InspectorCard
-                      current={current}
+              {page === "tools" &&
+                (() => {
+                  const ToolsComp = ROUTE_ENTRIES.tools.getResolved() ?? ROUTE_ENTRIES.tools.Lazy;
+                  return (
+                    <ToolsComp
+                      category={toolCategory}
+                      option={toolOption}
+                      onSelectCategory={setToolCategory}
+                      onSelectOption={setToolOption}
+                      navigate={navigate}
+                      file={activeFile}
+                      report={activeFileReport}
+                      extras={activeFileExtras}
+                      cleanOutcome={activeCleanOutcome}
+                      previewUrl={previewUrl}
+                      dragging={dragging}
+                      setDragging={setDragging}
                       busy={busy}
+                      fileError={fileError}
+                      removeJoiners={removeJoiners}
                       copied={copied}
                       setCopied={setCopied}
+                      onPickFile={(f) => void handlePickFile(f)}
+                      onToggleJoiners={(next) => void handleToggleJoiners(next)}
+                      onClean={(opts) => void handleClean(opts)}
+                      onEdit={(patch) => void handleEdit(patch)}
+                      onBackToInspection={handleBackToInspection}
+                      onResetFile={resetFileWorkbench}
+                      aiText={aiText}
+                      setAiText={setAiText}
+                      aiReport={current?.kind === "ai" ? current.aiReport : undefined}
+                      aiClean={current?.kind === "ai" ? current.aiClean : undefined}
+                      aiOptions={aiOptions}
+                      setAiOptions={setAiOptions}
+                      onAuditAi={handleAuditAi}
+                      onCleanAi={handleCleanAi}
+                      onLoadAiHumanized={loadSampleAiHumanized}
+                      onLoadAiRaw={loadSampleAiRaw}
+                      onClearAi={clearAiAudit}
+                      current={current}
+                      recent={recent}
                       exportMsg={exportMsg}
                       setExportMsg={setExportMsg}
                       reportJson={reportJson}
                       downloadJson={downloadJson}
-                    />
-                  </div>
-                  <div data-fountain-item>
-                    <RecentCard
-                      recent={recent}
-                      currentId={current?.localId}
-                      onReopen={reopenScan}
+                      onReopenScan={reopenScan}
                       onClearSession={clearSession}
                     />
-                  </div>
-                </div>
-              </aside>
-            </section>
-          </div>
-        )}
+                  );
+                })()}
 
-        {page === "tools" && (
-          <ToolsWorkspacePage
-            category={toolCategory}
-            option={toolOption}
-            onSelectCategory={setToolCategory}
-            onSelectOption={setToolOption}
-            navigate={navigate}
-            file={activeFile}
-            report={activeFileReport}
-            extras={activeFileExtras}
-            cleanOutcome={activeCleanOutcome}
-            previewUrl={previewUrl}
-            dragging={dragging}
-            setDragging={setDragging}
-            busy={busy}
-            fileError={fileError}
-            removeJoiners={removeJoiners}
-            copied={copied}
-            setCopied={setCopied}
-            onPickFile={(f) => void handlePickFile(f)}
-            onToggleJoiners={(next) => void handleToggleJoiners(next)}
-            onClean={(opts) => void handleClean(opts)}
-            onEdit={(patch) => void handleEdit(patch)}
-            onBackToInspection={handleBackToInspection}
-            onResetFile={resetFileWorkbench}
-            aiText={aiText}
-            setAiText={setAiText}
-            aiReport={current?.kind === "ai" ? current.aiReport : undefined}
-            aiClean={current?.kind === "ai" ? current.aiClean : undefined}
-            aiOptions={aiOptions}
-            setAiOptions={setAiOptions}
-            onAuditAi={handleAuditAi}
-            onCleanAi={handleCleanAi}
-            onLoadAiHumanized={loadSampleAiHumanized}
-            onLoadAiRaw={loadSampleAiRaw}
-            onClearAi={clearAiAudit}
-            current={current}
-            recent={recent}
-            exportMsg={exportMsg}
-            setExportMsg={setExportMsg}
-            reportJson={reportJson}
-            downloadJson={downloadJson}
-            onReopenScan={reopenScan}
-            onClearSession={clearSession}
-          />
-        )}
+              {page === "api" &&
+                (() => {
+                  const ApiComp = ROUTE_ENTRIES.api.getResolved() ?? ROUTE_ENTRIES.api.Lazy;
+                  return <ApiComp version={versionText} />;
+                })()}
 
-        {page === "api" && <ApiPage version={versionText} />}
-        {page === "engine" && <EngineCliPage navigate={navigate} version={versionText} />}
-        {page === "docs" && <UnifiedDocsPage activeTab={docsTab} onChangeTab={setDocsTab} navigate={navigate} />}
+              {page === "engine" &&
+                (() => {
+                  const EngineComp = ROUTE_ENTRIES.engine.getResolved() ?? ROUTE_ENTRIES.engine.Lazy;
+                  return <EngineComp navigate={navigate} version={versionText} />;
+                })()}
+
+              {page === "docs" &&
+                (() => {
+                  const DocsComp = ROUTE_ENTRIES.docs.getResolved() ?? ROUTE_ENTRIES.docs.Lazy;
+                  return <DocsComp activeTab={docsTab} onChangeTab={setDocsTab} navigate={navigate} />;
+                })()}
+            </Suspense>
+          </RouteErrorBoundary>
+        )}
       </main>
 
       {page === "home" && (
@@ -1599,7 +1582,7 @@ function AppShell({
                 No cookies, browser storage, analytics or uploads.
               </p>
               <p className="mt-5 font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--ink-3)]">
-                {versionText ? `Engine v${versionText}` : "Starting local engine…"}
+                {versionText ? `Engine v${versionText}` : "Local Rust/Wasm engine · Loads on demand"}
               </p>
             </div>
             <nav aria-label="Sitemap" className="md:col-span-5">

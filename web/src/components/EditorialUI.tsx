@@ -116,6 +116,7 @@ export function GlideTabs({
   options,
   value,
   onChange,
+  onOptionIntent,
   dark = false,
   mono = false,
   semantics = "filter",
@@ -126,6 +127,7 @@ export function GlideTabs({
   options: GlideTabOption[];
   value: string;
   onChange: (id: string) => void;
+  onOptionIntent?: (id: string) => void;
   dark?: boolean;
   mono?: boolean;
   semantics?: "filter" | "tab";
@@ -217,6 +219,8 @@ export function GlideTabs({
             ref={(el) => {
               btnRefs.current[i] = el;
             }}
+            onPointerEnter={() => onOptionIntent?.(o.id)}
+            onFocus={() => onOptionIntent?.(o.id)}
             role={semantics === "tab" ? "tab" : undefined}
             aria-selected={semantics === "tab" ? active : undefined}
             aria-pressed={semantics === "filter" ? active : undefined}
