@@ -244,3 +244,86 @@ def test_pdf_xray_shows_structure_hidden_layers_invisible_text_and_trailing_byte
     assert code == 0, rep
     assert rep["status"] == "PASS_WITH_WARNINGS"
     assert b"APPENDED_BACK_DATA" not in (tmp_path / "xray_hidden.clean.pdf").read_bytes()
+
+
+def test_phase_c_pdf_deep_sanitize_and_metadata_editor(cli: Path, exiftool: str, tmp_path: Path):
+    import json
+
+    jpg_path = tmp_path / "embed_san.jpg"
+    Image.new("RGB", (20, 20), (150, 90, 40)).save(jpg_path, "JPEG")
+    subprocess.run(
+        [exiftool, "-overwrite_original", "-EXIF:Artist=IMG_EXIF_SECRET", "-EXIF:GPSLatitude=10.0", "-EXIF:GPSLatitudeRef=N", str(jpg_path)],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    jpg_bytes = jpg_path.read_bytes()
+
+    src = tmp_path / "hazards.pdf"
+    with pikepdf.new() as pdf:
+        pdf.add_blank_page(page_size=(300, 300))
+        pdf.docinfo["/Author"] = "OLD_PDF_AUTHOR"
+        pdf.attachments["secret.txt"] = b"hidden attachment"
+        annot = pdf.make_indirect(
+            pikepdf.Dictionary(
+                Type=pikepdf.Name("/Annot"),
+                Subtype=pikepdf.Name("/Text"),
+                Rect=pikepdf.Array([10, 10, 30, 30]),
+                T="REVIEWER_NAME",
+                Contents="Secret comment",
+            )
+        )
+        pdf.pages[0]["/Annots"] = pikepdf.Array([annot])
+        field = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name("/Tx"), T="User", V="SecretValue"))
+        pdf.Root["/AcroForm"] = pikepdf.Dictionary(Fields=pikepdf.Array([field]))
+        pdf.Root["/OpenAction"] = pikepdf.Dictionary(S=pikepdf.Name("/JavaScript"), JS="app.alert('x');")
+        img_stream = pikepdf.Stream(
+            pdf,
+            jpg_bytes,
+            Type=pikepdf.Name("/XObject"),
+            Subtype=pikepdf.Name("/Image"),
+            Width=20,
+            Height=20,
+            ColorSpace=pikepdf.Name("/DeviceRGB"),
+            BitsPerComponent=8,
+            Filter=pikepdf.Name("/DCTDecode"),
+        )
+        pdf.pages[0]["/Resources"] = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=pdf.make_indirect(img_stream)))
+        pdf.save(src)
+
+    orig_hash = sha256(src)
+
+    # 1. Deep Sanitize PDF (`--mode pdf-sanitize` -> hazards.sanitized.pdf)
+    code, rep = run_cli(cli, "clean", src, "--mode", "pdf-sanitize")
+    assert code == 0, rep
+    assert rep["status"] == "PASS", rep
+    assert rep["after"] == []
+    assert sha256(src) == orig_hash
+
+    san_path = tmp_path / "hazards.sanitized.pdf"
+    assert san_path.is_file()
+    san_raw = san_path.read_bytes()
+    for secret in (b"OLD_PDF_AUTHOR", b"IMG_EXIF_SECRET", b"REVIEWER_NAME", b"SecretValue", b"app.alert"):
+        assert secret not in san_raw, secret
+    with pikepdf.open(san_path) as out_pdf:
+        assert len(out_pdf.pages) == 1
+        assert "/Info" not in out_pdf.trailer
+        assert "/OpenAction" not in out_pdf.Root
+
+    # 2. Explicit PDF Metadata Editor (`edit` -> hazards.edited.pdf)
+    patch = json.dumps({
+        "strip_other_tags": True,
+        "fields": {"title": "North Atlas", "author": "Editorial Desk", "subject": "Field Guide"},
+        "custom_fields": {"Edition": "2026-Q4"},
+    })
+    code, ed_rep = run_cli(cli, "edit", src, "--patch", patch)
+    assert code == 0, ed_rep
+    assert ed_rep["status"] in ("PASS", "PASS_WITH_WARNINGS")
+    ed_path = tmp_path / "hazards.edited.pdf"
+    assert ed_path.is_file()
+    with pikepdf.open(ed_path) as ed_pdf:
+        assert str(ed_pdf.docinfo["/Title"]) == "North Atlas"
+        assert str(ed_pdf.docinfo["/Author"]) == "Editorial Desk"
+        assert str(ed_pdf.docinfo["/Subject"]) == "Field Guide"
+        assert str(ed_pdf.docinfo["/Edition"]) == "2026-Q4"
+        assert "OLD_PDF_AUTHOR" not in str(ed_pdf.docinfo.get("/Author", ""))

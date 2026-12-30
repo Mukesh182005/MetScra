@@ -147,7 +147,7 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
         ),
         FileType::Docx => clean_docx(bytes, report),
         FileType::Text => clean_text(bytes, report, options),
-        FileType::Pdf => clean_pdf(bytes, report),
+        FileType::Pdf => clean_pdf(bytes, report, options),
         other => {
             report.errors.push(not_supported_yet(other));
             let status = verify::decide_status(false, &report.errors, &[], false);
@@ -394,7 +394,7 @@ fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> Clean
     }
 }
 
-fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
+fn clean_pdf(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanOutcome {
     let before_scan = match formats::pdf::inspect(bytes) {
         Ok(s) => s,
         Err(e) => {
@@ -406,7 +406,12 @@ fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
     report.before = before_scan.findings;
     report.details_before = Some(before_scan.details);
 
-    let cleaned = match formats::pdf::clean(bytes) {
+    let cleaned = if options.mode == CleanMode::PdfSanitize {
+        formats::pdf::sanitize(bytes, &options.pdf_sanitize)
+    } else {
+        formats::pdf::clean(bytes)
+    };
+    let cleaned = match cleaned {
         Ok(c) => c,
         Err(e) => {
             report.errors.push(e);
@@ -417,7 +422,7 @@ fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
     report.warnings.extend(cleaned.warnings);
 
     // Mandatory verification: parse the rewritten PDF from scratch.
-    let after_scan = match formats::pdf::inspect(&cleaned.bytes) {
+    let mut after_scan = match formats::pdf::inspect(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
             report.errors.push(format!("Verification re-scan failed: {e}"));
@@ -428,6 +433,21 @@ fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
 
     if let Err(e) = verify::check_no_added_document_metadata(&report.before, &after_scan.findings) {
         report.errors.push(e);
+    }
+
+    // If PdfSanitize ran with strip_metadata == false, mark intentionally kept metadata non-removable.
+    if options.mode == CleanMode::PdfSanitize && !options.pdf_sanitize.strip_metadata {
+        for f in &mut after_scan.findings {
+            if f.removable && matches!(f.location.as_str(), "PDF /Info" | "PDF /PieceInfo")
+                || f.location.starts_with("PDF XMP")
+            {
+                f.removable = false;
+                f.explanation = format!(
+                    "{} Kept because metadata stripping was unchecked in Sanitize PDF.",
+                    f.explanation
+                );
+            }
+        }
     }
 
     report.after = after_scan.findings;
@@ -485,6 +505,8 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
             formats::png::inspect,
             formats::png::edit,
         ),
+        FileType::Pdf => edit_pdf(bytes, report, patch),
+        FileType::Docx => edit_docx(bytes, report, patch),
         other => {
             report.errors.push(format!(
                 "Metadata editing for {} files is not supported yet.",
@@ -565,6 +587,136 @@ where
     report.after = after_scan.findings;
     report.details_after = Some(after_scan.details);
     let status = verify::decide_edit_status(true, &report.errors, !report.warnings.is_empty());
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(edited.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn edit_pdf(bytes: &[u8], mut report: Report, patch: &MetadataEditPatch) -> CleanOutcome {
+    let before_scan = match formats::pdf::inspect(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let edited = match formats::pdf::edit(bytes, patch) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.warnings.extend(edited.warnings);
+
+    let after_scan = match formats::pdf::inspect(&edited.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("Verification re-scan after edit failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+
+    if let Err(e) = verify::verify_edit(patch, None, &after_scan.findings, None) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_edit_status(true, &report.errors, !report.warnings.is_empty());
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(edited.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn edit_docx(bytes: &[u8], mut report: Report, patch: &MetadataEditPatch) -> CleanOutcome {
+    let before_scan = match formats::docx::inspect(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let edited = match formats::docx::edit(bytes, patch) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.warnings.extend(edited.warnings);
+
+    let after_scan = match formats::docx::inspect(&edited.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("Verification re-scan after edit failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+
+    if let Err(e) = verify::verify_edit(patch, None, &after_scan.findings, None) {
+        report.errors.push(e);
+    }
+
+    let has_non_removable_risk = after_scan
+        .findings
+        .iter()
+        .any(|f| !f.removable && f.risk != Risk::Low);
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_edit_status(
+        true,
+        &report.errors,
+        !report.warnings.is_empty() || has_non_removable_risk,
+    );
     report.status = Some(status);
 
     CleanOutcome {

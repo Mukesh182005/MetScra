@@ -293,3 +293,42 @@ def test_docx_hostile_archives_rejected(cli: Path, tmp_path: Path):
     assert code == 2
     assert rep["status"] == "ERROR"
     assert not (tmp_path / "bomb.clean.docx").exists()
+
+
+def test_phase_c_docx_metadata_editor(cli: Path, tmp_path: Path):
+    src = tmp_path / "brief.docx"
+    d = docx.Document()
+    d.add_paragraph("Body paragraph stays intact.")
+    d.core_properties.author = "OLD_AUTHOR"
+    d.core_properties.title = "OLD_TITLE"
+    d.save(src)
+    orig_hash = sha256(src)
+
+    patch = json.dumps({
+        "strip_other_tags": True,
+        "fields": {
+            "title": "Field Brief & Notes",
+            "author": "Desk Lead",
+            "subject": "Specs",
+            "company": "MetScar Lab",
+        },
+        "custom_fields": {"DocCode": "MS-2026"},
+    })
+    code, rep = run_cli(cli, "edit", src, "--patch", patch)
+    assert code == 0, rep
+    assert rep["status"] in ("PASS", "PASS_WITH_WARNINGS"), rep
+    assert sha256(src) == orig_hash
+
+    edited = tmp_path / "brief.edited.docx"
+    assert edited.is_file()
+    opened = docx.Document(edited)
+    assert opened.paragraphs[0].text == "Body paragraph stays intact."
+    assert opened.core_properties.title == "Field Brief & Notes"
+    assert opened.core_properties.author == "Desk Lead"
+    assert opened.core_properties.subject == "Specs"
+    with zipfile.ZipFile(edited, "r") as z:
+        for info in z.infolist():
+            assert info.date_time == (1980, 1, 1, 0, 0, 0)
+        assert b"OLD_AUTHOR" not in z.read("docProps/core.xml")
+        assert b"MetScar Lab" in z.read("docProps/app.xml")
+        assert b"MS-2026" in z.read("docProps/custom.xml")

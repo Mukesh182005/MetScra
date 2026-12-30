@@ -11,6 +11,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import type { FileType } from "../generated/FileType";
 import type { MetadataEditPatch } from "../generated/MetadataEditPatch";
 import type { Report } from "../generated/Report";
 import type { CleanOutcome } from "../lib/editorial";
@@ -18,68 +19,135 @@ import { allowsDownload, fileTypeLabel, formatBytes, mimeForType, statusLabel } 
 import { Label, SkeletonPanel } from "./EditorialUI";
 import { FindingsList } from "./FileWorkbench";
 
-type FieldKey =
-  | "title"
-  | "author"
-  | "copyright"
-  | "description"
-  | "keywords"
-  | "comment"
-  | "software"
-  | "datetime";
+export type EditorKind = "image" | "pdf" | "docs" | "audio" | "video";
 
-const IMAGE_EDIT_FIELDS: { key: FieldKey; label: string; placeholder: string; hint: string }[] = [
-  { key: "title", label: "Title", placeholder: "e.g. North Ridge Study", hint: "PNG Title / JPEG XMP dc:title" },
-  { key: "author", label: "Author / Artist", placeholder: "e.g. Field Desk", hint: "PNG Author / JPEG EXIF Artist" },
-  { key: "copyright", label: "Copyright", placeholder: "e.g. © 2026 Studio", hint: "PNG Copyright / JPEG EXIF Copyright" },
-  { key: "software", label: "Software", placeholder: "e.g. Darktable", hint: "PNG Software / JPEG EXIF Software" },
-  { key: "datetime", label: "Creation Date", placeholder: "e.g. 2026:12:30 12:00:00", hint: "PNG Creation Time / JPEG EXIF DateTime" },
-  { key: "keywords", label: "Keywords", placeholder: "e.g. landscape, fog, film", hint: "Comma-separated keywords" },
-  { key: "description", label: "Description", placeholder: "Short caption or image description", hint: "PNG Description / JPEG ImageDescription" },
-  { key: "comment", label: "Comment", placeholder: "Optional image comment", hint: "PNG Comment / JPEG COM segment" },
-];
+type FieldDef = {
+  key: string;
+  label: string;
+  placeholder: string;
+  hint: string;
+  wide?: boolean;
+  matchFields: string[];
+};
 
-function extractInitialFields(report: Report | null): Record<FieldKey, string> {
-  const init: Record<FieldKey, string> = {
-    title: "",
-    author: "",
-    copyright: "",
-    description: "",
-    keywords: "",
-    comment: "",
-    software: "",
-    datetime: "",
-  };
+const SCHEMAS: Record<
+  EditorKind,
+  {
+    title: string;
+    accept: string;
+    formatLabel: string;
+    extHint: string;
+    supportedTypes: FileType[];
+    stripNote: string;
+    fields: FieldDef[];
+  }
+> = {
+  image: {
+    title: "Lossless Image Metadata Editor",
+    accept: ".jpg,.jpeg,.png,image/jpeg,image/png",
+    formatLabel: "JPEG or PNG",
+    extHint: "jpg / png",
+    supportedTypes: ["jpeg", "png"],
+    stripNote:
+      "Removes GPS, camera serials, thumbnails & trailing bytes while preserving ICC colour profile and orientation.",
+    fields: [
+      { key: "title", label: "Title", placeholder: "e.g. North Ridge Study", hint: "PNG Title / JPEG XMP dc:title", matchFields: ["title", "dc:title"] },
+      { key: "author", label: "Author / Artist", placeholder: "e.g. Field Desk", hint: "PNG Author / JPEG EXIF Artist", matchFields: ["author", "artist", "dc:creator"] },
+      { key: "copyright", label: "Copyright", placeholder: "e.g. © 2026 Studio", hint: "PNG Copyright / JPEG EXIF Copyright", matchFields: ["copyright", "dc:rights"] },
+      { key: "software", label: "Software", placeholder: "e.g. Darktable", hint: "PNG Software / JPEG EXIF Software", matchFields: ["software", "xmp:creatortool"] },
+      { key: "datetime", label: "Creation Date", placeholder: "e.g. 2026:12:30 12:00:00", hint: "PNG Creation Time / JPEG DateTime", matchFields: ["creation time", "datetime", "xmp:createdate"] },
+      { key: "keywords", label: "Keywords", placeholder: "e.g. landscape, fog, film", hint: "Comma-separated keywords", matchFields: ["keywords", "dc:subject"] },
+      { key: "description", label: "Description", placeholder: "Short caption or image description", hint: "PNG Description / JPEG ImageDescription", wide: true, matchFields: ["description", "imagedescription", "dc:description"] },
+      { key: "comment", label: "Comment", placeholder: "Optional image comment", hint: "PNG Comment / JPEG COM segment", wide: true, matchFields: ["comment"] },
+    ],
+  },
+  pdf: {
+    title: "PDF /Info Metadata Editor",
+    accept: ".pdf,application/pdf",
+    formatLabel: "PDF",
+    extHint: "pdf",
+    supportedTypes: ["pdf"],
+    stripNote:
+      "Removes unedited /Info keys, stale XMP streams, file /ID, /PieceInfo & trailing bytes (refuses encrypted/signed PDFs).",
+    fields: [
+      { key: "title", label: "Title", placeholder: "e.g. Annual Field Report", hint: "PDF /Info /Title", matchFields: ["title", "dc:title"] },
+      { key: "author", label: "Author", placeholder: "e.g. Field Desk", hint: "PDF /Info /Author", matchFields: ["author", "dc:creator"] },
+      { key: "subject", label: "Subject", placeholder: "e.g. Quarterly Summary", hint: "PDF /Info /Subject", matchFields: ["subject", "dc:description"] },
+      { key: "keywords", label: "Keywords", placeholder: "e.g. finance, report, 2026", hint: "PDF /Info /Keywords", matchFields: ["keywords", "dc:subject", "pdf:keywords"] },
+      { key: "creator", label: "Creator", placeholder: "e.g. Typst", hint: "PDF /Info /Creator", matchFields: ["creator", "xmp:creatortool"] },
+      { key: "producer", label: "Producer", placeholder: "e.g. MetScar", hint: "PDF /Info /Producer", matchFields: ["producer", "pdf:producer"] },
+      { key: "creation_date", label: "Creation Date", placeholder: "e.g. D:20261230120000Z", hint: "PDF /Info /CreationDate", matchFields: ["creationdate", "xmp:createdate"] },
+      { key: "mod_date", label: "Modification Date", placeholder: "e.g. D:20261230120000Z", hint: "PDF /Info /ModDate", matchFields: ["moddate", "xmp:modifydate"] },
+    ],
+  },
+  docs: {
+    title: "DOCX Properties Editor",
+    accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    formatLabel: "DOCX",
+    extHint: "docx",
+    supportedTypes: ["docx"],
+    stripNote:
+      "Empties unedited docProps fields, strips document thumbnail, cleans embedded JPEG/PNG images & sets ZIP timestamps to 1980-01-01.",
+    fields: [
+      { key: "title", label: "Title", placeholder: "e.g. Project Brief", hint: "docProps/core.xml dc:title", matchFields: ["dc:title", "title"] },
+      { key: "author", label: "Author / Creator", placeholder: "e.g. Editorial Desk", hint: "docProps/core.xml dc:creator", matchFields: ["dc:creator", "creator", "author"] },
+      { key: "subject", label: "Subject", placeholder: "e.g. Architecture", hint: "docProps/core.xml dc:subject", matchFields: ["dc:subject", "subject"] },
+      { key: "keywords", label: "Keywords", placeholder: "e.g. draft, spec", hint: "docProps/core.xml cp:keywords", matchFields: ["cp:keywords", "keywords"] },
+      { key: "last_modified_by", label: "Last Modified By", placeholder: "e.g. Reviewer", hint: "docProps/core.xml cp:lastModifiedBy", matchFields: ["cp:lastmodifiedby", "lastmodifiedby"] },
+      { key: "category", label: "Category", placeholder: "e.g. Internal", hint: "docProps/core.xml cp:category", matchFields: ["cp:category", "category"] },
+      { key: "company", label: "Company", placeholder: "e.g. Field Studio", hint: "docProps/app.xml Company", matchFields: ["company"] },
+      { key: "manager", label: "Manager", placeholder: "e.g. Desk Lead", hint: "docProps/app.xml Manager", matchFields: ["manager"] },
+      { key: "application", label: "Application", placeholder: "e.g. LibreOffice Writer", hint: "docProps/app.xml Application", matchFields: ["application"] },
+      { key: "description", label: "Description", placeholder: "Summary or document comments", hint: "docProps/core.xml dc:description", wide: true, matchFields: ["dc:description", "description"] },
+    ],
+  },
+  audio: {
+    title: "Lossless Audio Tag Editor",
+    accept: ".mp3,.m4a,.wav,.flac,.ogg,.opus,audio/*",
+    formatLabel: "Audio",
+    extHint: "mp3 / m4a / wav / flac / ogg",
+    supportedTypes: [],
+    stripNote: "Strips unedited tags while leaving audio payload frames untouched.",
+    fields: [],
+  },
+  video: {
+    title: "Lossless Video Metadata Editor",
+    accept: ".mp4,.mov,.m4v,.webm,.mkv,video/*",
+    formatLabel: "Video",
+    extHint: "mp4 / webm",
+    supportedTypes: [],
+    stripNote: "Strips unedited container atoms while leaving video/audio streams untouched.",
+    fields: [],
+  },
+};
+
+function extractInitialFields(kind: EditorKind, report: Report | null): Record<string, string> {
+  const schema = SCHEMAS[kind];
+  const init: Record<string, string> = {};
+  for (const f of schema.fields) init[f.key] = "";
   if (!report) return init;
-  const kwList: string[] = [];
 
-  for (const f of report.before) {
-    const low = f.field.toLowerCase();
-    if (!init.title && (low === "title" || low === "dc:title")) {
-      init.title = f.value;
-    } else if (!init.author && (low === "author" || low === "artist" || low === "dc:creator")) {
-      init.author = f.value;
-    } else if (!init.copyright && (low === "copyright" || low === "dc:rights")) {
-      init.copyright = f.value;
-    } else if (!init.description && (low === "description" || low === "imagedescription" || low === "dc:description")) {
-      init.description = f.value;
-    } else if (low === "keywords" || low === "dc:subject") {
-      if (f.value && !kwList.includes(f.value)) kwList.push(f.value);
-    } else if (!init.comment && low === "comment") {
-      init.comment = f.value;
-    } else if (!init.software && (low === "software" || low === "xmp:creatortool")) {
-      init.software = f.value;
-    } else if (!init.datetime && (low === "creation time" || low === "datetime" || low === "xmp:createdate")) {
-      init.datetime = f.value;
+  const kwList: string[] = [];
+  for (const finding of report.before) {
+    const low = finding.field.toLowerCase();
+    for (const def of schema.fields) {
+      if (def.matchFields.includes(low)) {
+        if (def.key === "keywords") {
+          if (finding.value && !kwList.includes(finding.value)) kwList.push(finding.value);
+        } else if (!init[def.key]) {
+          init[def.key] = finding.value;
+        }
+      }
     }
   }
-  if (kwList.length > 0) {
+  if (kwList.length > 0 && "keywords" in init) {
     init.keywords = kwList.join(", ");
   }
   return init;
 }
 
 export type MetadataEditorPanelProps = {
+  kind: EditorKind;
   file: File | null;
   report: Report | null;
   cleanOutcome: CleanOutcome | null;
@@ -94,6 +162,7 @@ export type MetadataEditorPanelProps = {
 };
 
 export function MetadataEditorPanel({
+  kind,
   file,
   report,
   cleanOutcome,
@@ -106,34 +175,34 @@ export function MetadataEditorPanel({
   onBackToInspection,
   onReset,
 }: MetadataEditorPanelProps) {
+  const schema = SCHEMAS[kind];
   const inputRef = useRef<HTMLInputElement>(null);
-  const [values, setValues] = useState<Record<FieldKey, string>>(() => extractInitialFields(report));
-  const [initialValues, setInitialValues] = useState<Record<FieldKey, string>>(() => extractInitialFields(report));
+  const [values, setValues] = useState<Record<string, string>>(() => extractInitialFields(kind, report));
+  const [initialValues, setInitialValues] = useState<Record<string, string>>(() => extractInitialFields(kind, report));
   const [customRows, setCustomRows] = useState<{ id: number; key: string; value: string }[]>([]);
   const [stripOtherTags, setStripOtherTags] = useState(true);
   const nextRowId = useRef(1);
 
-  const reportKey = report ? `${report.file_name}:${report.size}:${report.before.length}` : "";
+  const reportKey = `${kind}:${report ? `${report.file_name}:${report.size}:${report.before.length}` : ""}`;
   useEffect(() => {
-    const seeded = extractInitialFields(report);
+    const seeded = extractInitialFields(kind, report);
     setValues(seeded);
     setInitialValues(seeded);
     setCustomRows([]);
   }, [reportKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isSupportedImage = report?.file_type === "jpeg" || report?.file_type === "png";
+  const isSupportedFile = Boolean(report && schema.supportedTypes.includes(report.file_type));
   const hasErrors = Boolean(report && report.errors.length > 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const fields: Record<string, string> = {};
-    for (const def of IMAGE_EDIT_FIELDS) {
-      const cur = values[def.key].trim();
-      const orig = initialValues[def.key].trim();
+    for (const def of schema.fields) {
+      const cur = (values[def.key] ?? "").trim();
+      const orig = (initialValues[def.key] ?? "").trim();
       if (stripOtherTags) {
         if (cur) fields[def.key] = cur;
       } else if (cur !== orig) {
-        // Send empty string when user explicitly cleared a pre-existing field (single-field removal!)
         fields[def.key] = cur;
       } else if (cur && !orig) {
         fields[def.key] = cur;
@@ -169,7 +238,6 @@ export function MetadataEditorPanel({
     return <SkeletonPanel />;
   }
 
-  // Verified Edited Output View
   if (cleanOutcome && cleanOutcome.outputName.includes(".edited.")) {
     const st = cleanOutcome.report.status;
     const ok = allowsDownload(st);
@@ -178,9 +246,7 @@ export function MetadataEditorPanel({
         <div
           data-testid="edit-result-status"
           className={`rounded-[24px] border p-6 shadow-[var(--shadow-soft)] ${
-            ok
-              ? "border-[var(--good)] bg-[var(--tint-good)]"
-              : "border-[var(--bad)] bg-[var(--tint-bad)]"
+            ok ? "border-[var(--good)] bg-[var(--tint-good)]" : "border-[var(--bad)] bg-[var(--tint-bad)]"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -196,7 +262,7 @@ export function MetadataEditorPanel({
           </div>
           <p className="mt-2.5 text-[14px] leading-relaxed text-[var(--ink)]">
             {ok
-              ? "Your edited copy was built losslessly without modifying the original file, then re-parsed from scratch to verify every requested field."
+              ? "Your edited copy was built without modifying the original file, then re-parsed from scratch to verify every requested field."
               : cleanOutcome.report.errors.join(" ") || "The edited copy did not pass verification."}
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
@@ -262,12 +328,11 @@ export function MetadataEditorPanel({
 
   return (
     <div className="space-y-6">
-      {/* Hidden input + Dropzone when no supported image is loaded */}
       <input
         ref={inputRef}
         type="file"
         data-testid="editor-file-input"
-        accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+        accept={schema.accept}
         className="sr-only"
         onChange={(e) => {
           const picked = e.target.files?.[0];
@@ -276,7 +341,7 @@ export function MetadataEditorPanel({
         }}
       />
 
-      {!file || !report || !isSupportedImage ? (
+      {!file || !report || !isSupportedFile ? (
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -296,18 +361,20 @@ export function MetadataEditorPanel({
           }`}
         >
           <FileUp className="mx-auto h-8 w-8 text-[var(--accent-ink)]" aria-hidden="true" />
-          <h2 className="font-serif-d mt-4 text-[1.7rem] font-bold">Drop a JPEG or PNG to edit metadata</h2>
+          <h2 className="font-serif-d mt-4 text-[1.7rem] font-bold">
+            Drop a {schema.formatLabel} file to edit metadata
+          </h2>
           <p className="mx-auto mt-2 max-w-[46ch] text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-            {report && !isSupportedImage
-              ? `Currently loaded file is ${fileTypeLabel(report.file_type)}. Choose a JPEG or PNG to use the Image Metadata Editor.`
-              : "Writes your explicit metadata fields losslessly into a new verified copy (name.edited.jpg / name.edited.png) without modifying the original."}
+            {report && !isSupportedFile
+              ? `Currently loaded file is ${fileTypeLabel(report.file_type)}. Choose a ${schema.formatLabel} file for ${schema.title}.`
+              : `Writes your explicit metadata fields into a new verified copy (name.edited.${schema.extHint}) without modifying the original.`}
           </p>
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
             className="btn-fill mt-6 inline-flex items-center gap-2 bg-[var(--ink)] px-6 py-3 text-[13px] font-bold text-[var(--paper)]"
           >
-            Choose JPEG or PNG
+            Choose {schema.formatLabel}
           </button>
           {fileError && <p className="mt-4 text-[13px] font-medium text-[var(--bad)]">{fileError}</p>}
         </div>
@@ -318,7 +385,7 @@ export function MetadataEditorPanel({
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
             <div>
-              <Label>Lossless Image Metadata Editor</Label>
+              <Label>{schema.title}</Label>
               <p className="mt-1 font-mono-d text-[12.5px] font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">
                 {report.file_name} · {fileTypeLabel(report.file_type)} · {formatBytes(report.size)}
               </p>
@@ -328,7 +395,7 @@ export function MetadataEditorPanel({
               onClick={onReset}
               className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--paper-2)]"
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Change image
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Change file
             </button>
           </div>
 
@@ -339,10 +406,10 @@ export function MetadataEditorPanel({
           ) : (
             <>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                {IMAGE_EDIT_FIELDS.map((field) => (
-                  <div key={field.key} className={field.key === "description" || field.key === "comment" ? "sm:col-span-2" : ""}>
+                {schema.fields.map((field) => (
+                  <div key={field.key} className={field.wide ? "sm:col-span-2" : ""}>
                     <label
-                      htmlFor={`meta-edit-${field.key}`}
+                      htmlFor={`meta-edit-${kind}-${field.key}`}
                       className="flex items-baseline justify-between gap-2 font-mono-d text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-2)]"
                     >
                       <span>{field.label}</span>
@@ -351,10 +418,10 @@ export function MetadataEditorPanel({
                       </span>
                     </label>
                     <input
-                      id={`meta-edit-${field.key}`}
+                      id={`meta-edit-${kind}-${field.key}`}
                       data-testid={`edit-field-${field.key}`}
                       type="text"
-                      value={values[field.key]}
+                      value={values[field.key] ?? ""}
                       placeholder={field.placeholder}
                       onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       className="mt-1.5 w-full rounded-xl border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-2.5 text-[13.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)]"
@@ -363,10 +430,9 @@ export function MetadataEditorPanel({
                 ))}
               </div>
 
-              {/* Custom key/value fields */}
               <div className="mt-6 border-t border-[var(--line)] pt-5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>Custom tags (optional)</Label>
+                  <Label>Custom properties (optional)</Label>
                   <button
                     type="button"
                     onClick={() =>
@@ -419,7 +485,6 @@ export function MetadataEditorPanel({
                 )}
               </div>
 
-              {/* Safety toggle */}
               <div className="mt-5 rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
                 <label className="flex cursor-pointer items-start gap-3">
                   <input
@@ -430,8 +495,7 @@ export function MetadataEditorPanel({
                     className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--vermilion)]"
                   />
                   <span className="text-[13px] leading-relaxed text-[var(--ink)]">
-                    <strong>Strip all other unedited metadata</strong> (recommended — removes GPS, camera serials,
-                    thumbnails &amp; trailing bytes while preserving ICC colour profile and orientation). Uncheck to
+                    <strong>Strip all other unedited metadata</strong> (recommended — {schema.stripNote}) Uncheck to
                     add or clear only the individual fields you change above.
                   </span>
                 </label>
@@ -439,7 +503,7 @@ export function MetadataEditorPanel({
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[12px] text-[var(--ink-3)]">
-                  Outputs a brand-new verified copy (<code>name.edited.{report.file_type === "png" ? "png" : "jpg"}</code>). Original is never modified.
+                  Outputs a brand-new verified copy (<code>name.edited.{schema.extHint}</code>). Original is never modified.
                 </p>
                 <button
                   type="submit"

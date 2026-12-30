@@ -10,7 +10,7 @@
 //!   * Comments, tracked changes, `w:rsid*`, `word/people.xml`, external links, `customXml/`.
 //!   * Complete ZIP entry table, document stats (paragraphs, tables, headers/footers), and plain-text preview.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Cursor, Read, Write};
 
 use quick_xml::events::Event;
@@ -25,7 +25,8 @@ use crate::limits::{
     MAX_ZIP_TOTAL_UNCOMPRESSED, ZIP_RATIO_MIN_BYTES,
 };
 use crate::model::{
-    ContentSection, DetailItem, FileDetails, Finding, Risk, StructureAction, StructureNode,
+    ContentSection, DetailItem, FileDetails, Finding, MetadataEditPatch, Risk, StructureAction,
+    StructureNode,
 };
 use crate::risk::{build_with_assessment, make_finding, sanitize_value, sort_findings, Assessment};
 
@@ -153,6 +154,459 @@ pub fn clean(bytes: &[u8]) -> Result<DocxClean, String> {
         bytes: out_cursor.into_inner(),
         warnings,
     })
+}
+
+/// Explicit opt-in DOCX metadata editor (`name.edited.docx`).
+/// Rewrites `docProps/core.xml`, `docProps/app.xml`, and `docProps/custom.xml` with strict XML
+/// escaping, normalizes ZIP timestamps to `1980-01-01`, keeps OOXML relationships valid, and
+/// strips thumbnail + cleans embedded images when `patch.strip_other_tags` is true.
+pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<DocxClean, String> {
+    let entries = read_validated_entries(bytes)?;
+    let _ = analyze_entries(bytes, &entries, true)?;
+
+    // Gather existing properties when strip_other_tags == false so untouched fields persist.
+    let mut core_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut app_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut custom_map: BTreeMap<String, String> = BTreeMap::new();
+
+    if !patch.strip_other_tags {
+        for entry in &entries {
+            let lower = entry.name.to_ascii_lowercase();
+            if lower == "docprops/core.xml" {
+                let mut tmp = Vec::new();
+                parse_simple_props(&entry.data, "DOCX core", "DOCX docProps/core.xml", &mut tmp)?;
+                for f in tmp {
+                    if let Some(k) = core_tag_to_canonical(&f.field) {
+                        core_map.insert(k.to_owned(), f.value);
+                    }
+                }
+            } else if lower == "docprops/app.xml" {
+                let mut tmp = Vec::new();
+                parse_simple_props(&entry.data, "DOCX app", "DOCX docProps/app.xml", &mut tmp)?;
+                for f in tmp {
+                    if let Some(k) = app_tag_to_canonical(&f.field) {
+                        app_map.insert(k.to_owned(), f.value);
+                    }
+                }
+            } else if lower == "docprops/custom.xml" {
+                let mut tmp = Vec::new();
+                parse_custom_props(&entry.data, &mut tmp)?;
+                for f in tmp {
+                    custom_map.insert(f.field, f.value);
+                }
+            }
+        }
+    }
+
+    // Apply canonical core & app edits (empty string clears the key).
+    for (k, raw_val) in &patch.fields {
+        let low = k.to_ascii_lowercase();
+        let trimmed = raw_val.trim();
+        let canonical = match low.as_str() {
+            "title" => Some(("core", "title")),
+            "subject" => Some(("core", "subject")),
+            "author" | "creator" | "artist" => Some(("core", "author")),
+            "keywords" => Some(("core", "keywords")),
+            "description" | "comment" => Some(("core", "description")),
+            "last_modified_by" | "lastmodifiedby" => Some(("core", "last_modified_by")),
+            "category" => Some(("core", "category")),
+            "company" => Some(("app", "company")),
+            "manager" => Some(("app", "manager")),
+            "application" | "software" => Some(("app", "application")),
+            _ => None,
+        };
+        if let Some((bucket, canon_key)) = canonical {
+            let map = if bucket == "core" {
+                &mut core_map
+            } else {
+                &mut app_map
+            };
+            if trimmed.is_empty() {
+                map.remove(canon_key);
+            } else {
+                map.insert(canon_key.to_owned(), trimmed.to_owned());
+            }
+        }
+    }
+
+    for (k, raw_val) in &patch.custom_fields {
+        let name = k.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let trimmed = raw_val.trim();
+        if trimmed.is_empty() {
+            custom_map.remove(name);
+        } else {
+            custom_map.insert(name.to_owned(), trimmed.to_owned());
+        }
+    }
+
+    let core_xml = build_core_xml(&core_map);
+    let app_xml = build_app_xml(&app_map);
+    let custom_xml = build_custom_xml(&custom_map);
+
+    let has_core_entry = entries
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case("docProps/core.xml"));
+    let has_app_entry = entries
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case("docProps/app.xml"));
+    let has_custom_entry = entries
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case("docProps/custom.xml"));
+    let need_add_core = !has_core_entry && !core_map.is_empty();
+    let need_add_app = !has_app_entry && !app_map.is_empty();
+    let need_add_custom = !has_custom_entry && !custom_map.is_empty();
+
+    let removed_thumbs: Vec<String> = if patch.strip_other_tags {
+        entries
+            .iter()
+            .filter(|e| is_thumbnail_entry(&e.name))
+            .map(|e| e.name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let fixed_time = DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).unwrap_or_default();
+    let mut warnings = Vec::new();
+    let mut out_cursor = Cursor::new(Vec::with_capacity(bytes.len() + 1024));
+
+    {
+        let mut writer = ZipWriter::new(&mut out_cursor);
+        let default_opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .last_modified_time(fixed_time);
+
+        for entry in &entries {
+            if patch.strip_other_tags && is_thumbnail_entry(&entry.name) {
+                continue;
+            }
+            let method = match entry.compression {
+                CompressionMethod::Stored => CompressionMethod::Stored,
+                _ => CompressionMethod::Deflated,
+            };
+            let opts = SimpleFileOptions::default()
+                .compression_method(method)
+                .last_modified_time(fixed_time);
+
+            if entry.is_dir {
+                writer
+                    .add_directory(&entry.name, opts)
+                    .map_err(|e| format!("Failed writing DOCX directory '{}': {e}", entry.name))?;
+                continue;
+            }
+
+            let lower = entry.name.to_ascii_lowercase();
+            let mut new_data: Vec<u8> = if lower == "docprops/core.xml" {
+                core_xml.clone()
+            } else if lower == "docprops/app.xml" {
+                app_xml.clone()
+            } else if lower == "docprops/custom.xml" {
+                custom_xml.clone()
+            } else if lower == "_rels/.rels" {
+                let mut rels = if !removed_thumbs.is_empty() {
+                    strip_thumbnail_rels(&entry.data, &removed_thumbs)?
+                } else {
+                    entry.data.clone()
+                };
+                if need_add_core {
+                    rels = ensure_root_rel(
+                        &rels,
+                        "rIdMetScarCore",
+                        "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+                        "docProps/core.xml",
+                    );
+                }
+                if need_add_app {
+                    rels = ensure_root_rel(
+                        &rels,
+                        "rIdMetScarApp",
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties",
+                        "docProps/app.xml",
+                    );
+                }
+                if need_add_custom {
+                    rels = ensure_root_rel(
+                        &rels,
+                        "rIdMetScarCustom",
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties",
+                        "docProps/custom.xml",
+                    );
+                }
+                rels
+            } else if lower == "[content_types].xml" {
+                let mut ct = if !removed_thumbs.is_empty() {
+                    strip_thumbnail_content_types(&entry.data, &removed_thumbs)?
+                } else {
+                    entry.data.clone()
+                };
+                if need_add_core {
+                    ct = ensure_content_type_override(
+                        &ct,
+                        "/docProps/core.xml",
+                        "application/vnd.openxmlformats-package.core-properties+xml",
+                    );
+                }
+                if need_add_app {
+                    ct = ensure_content_type_override(
+                        &ct,
+                        "/docProps/app.xml",
+                        "application/vnd.openxmlformats-officedocument.extended-properties+xml",
+                    );
+                }
+                if need_add_custom {
+                    ct = ensure_content_type_override(
+                        &ct,
+                        "/docProps/custom.xml",
+                        "application/vnd.openxmlformats-officedocument.custom-properties+xml",
+                    );
+                }
+                ct
+            } else if patch.strip_other_tags && lower.starts_with("word/media/") {
+                if entry.data.starts_with(JPEG_MAGIC) {
+                    let cleaned = jpeg::clean(&entry.data)
+                        .map_err(|e| format!("Failed cleaning embedded JPEG '{}': {e}", entry.name))?;
+                    for w in cleaned.warnings {
+                        warnings.push(format!("{}: {w}", entry.name));
+                    }
+                    cleaned.bytes
+                } else if entry.data.starts_with(PNG_MAGIC) {
+                    let cleaned = png::clean(&entry.data)
+                        .map_err(|e| format!("Failed cleaning embedded PNG '{}': {e}", entry.name))?;
+                    for w in cleaned.warnings {
+                        warnings.push(format!("{}: {w}", entry.name));
+                    }
+                    cleaned.bytes
+                } else {
+                    entry.data.clone()
+                }
+            } else {
+                entry.data.clone()
+            };
+
+            // Avoid unused mut warning
+            if new_data.is_empty() && entry.data.is_empty() {
+                new_data = Vec::new();
+            }
+
+            writer
+                .start_file(&entry.name, opts)
+                .map_err(|e| format!("Failed starting DOCX entry '{}': {e}", entry.name))?;
+            writer
+                .write_all(&new_data)
+                .map_err(|e| format!("Failed writing DOCX entry '{}': {e}", entry.name))?;
+        }
+
+        if need_add_core {
+            writer
+                .start_file("docProps/core.xml", default_opts)
+                .map_err(|e| format!("Failed adding docProps/core.xml: {e}"))?;
+            writer
+                .write_all(&core_xml)
+                .map_err(|e| format!("Failed writing docProps/core.xml: {e}"))?;
+        }
+        if need_add_app {
+            writer
+                .start_file("docProps/app.xml", default_opts)
+                .map_err(|e| format!("Failed adding docProps/app.xml: {e}"))?;
+            writer
+                .write_all(&app_xml)
+                .map_err(|e| format!("Failed writing docProps/app.xml: {e}"))?;
+        }
+        if need_add_custom {
+            writer
+                .start_file("docProps/custom.xml", default_opts)
+                .map_err(|e| format!("Failed adding docProps/custom.xml: {e}"))?;
+            writer
+                .write_all(&custom_xml)
+                .map_err(|e| format!("Failed writing docProps/custom.xml: {e}"))?;
+        }
+
+        writer
+            .finish()
+            .map_err(|e| format!("Failed finalizing edited DOCX archive: {e}"))?;
+    }
+
+    Ok(DocxClean {
+        bytes: out_cursor.into_inner(),
+        warnings,
+    })
+}
+
+fn core_tag_to_canonical(tag: &str) -> Option<&'static str> {
+    let local = tag.rsplit_once(':').map_or(tag, |(_, n)| n);
+    match local.to_ascii_lowercase().as_str() {
+        "title" => Some("title"),
+        "subject" => Some("subject"),
+        "creator" => Some("author"),
+        "keywords" => Some("keywords"),
+        "description" => Some("description"),
+        "lastmodifiedby" => Some("last_modified_by"),
+        "category" => Some("category"),
+        _ => None,
+    }
+}
+
+fn app_tag_to_canonical(tag: &str) -> Option<&'static str> {
+    let local = tag.rsplit_once(':').map_or(tag, |(_, n)| n);
+    match local.to_ascii_lowercase().as_str() {
+        "company" => Some("company"),
+        "manager" => Some("manager"),
+        "application" => Some("application"),
+        _ => None,
+    }
+}
+
+fn escape_ooxml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && c != '\n' && c != '\r' && c != '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn build_core_xml(map: &BTreeMap<String, String>) -> Vec<u8> {
+    if map.is_empty() {
+        return EMPTY_CORE_XML.to_vec();
+    }
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
+xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+xmlns:dcterms=\"http://purl.org/dc/terms/\" \
+xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" \
+xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">",
+    );
+    let pairs = [
+        ("title", "dc:title"),
+        ("subject", "dc:subject"),
+        ("author", "dc:creator"),
+        ("keywords", "cp:keywords"),
+        ("description", "dc:description"),
+        ("last_modified_by", "cp:lastModifiedBy"),
+        ("category", "cp:category"),
+    ];
+    for (k, tag) in pairs {
+        if let Some(val) = map.get(k) {
+            if !val.trim().is_empty() {
+                xml.push('<');
+                xml.push_str(tag);
+                xml.push('>');
+                xml.push_str(&escape_ooxml(val.trim()));
+                xml.push_str("</");
+                xml.push_str(tag);
+                xml.push('>');
+            }
+        }
+    }
+    xml.push_str("</cp:coreProperties>");
+    xml.into_bytes()
+}
+
+fn build_app_xml(map: &BTreeMap<String, String>) -> Vec<u8> {
+    if map.is_empty() {
+        return EMPTY_APP_XML.to_vec();
+    }
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">",
+    );
+    let pairs = [
+        ("application", "Application"),
+        ("company", "Company"),
+        ("manager", "Manager"),
+    ];
+    for (k, tag) in pairs {
+        if let Some(val) = map.get(k) {
+            if !val.trim().is_empty() {
+                xml.push('<');
+                xml.push_str(tag);
+                xml.push('>');
+                xml.push_str(&escape_ooxml(val.trim()));
+                xml.push_str("</");
+                xml.push_str(tag);
+                xml.push('>');
+            }
+        }
+    }
+    xml.push_str("</Properties>");
+    xml.into_bytes()
+}
+
+fn build_custom_xml(map: &BTreeMap<String, String>) -> Vec<u8> {
+    if map.is_empty() {
+        return EMPTY_CUSTOM_XML.to_vec();
+    }
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" \
+xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">",
+    );
+    let mut pid: usize = 2;
+    for (k, v) in map {
+        let name = k.trim();
+        let val = v.trim();
+        if name.is_empty() || val.is_empty() {
+            continue;
+        }
+        xml.push_str("<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"");
+        xml.push_str(&pid.to_string());
+        xml.push_str("\" name=\"");
+        xml.push_str(&escape_ooxml(name));
+        xml.push_str("\"><vt:lpwstr>");
+        xml.push_str(&escape_ooxml(val));
+        xml.push_str("</vt:lpwstr></property>");
+        pid += 1;
+    }
+    xml.push_str("</Properties>");
+    xml.into_bytes()
+}
+
+fn ensure_root_rel(rels_xml: &[u8], id: &str, rel_type: &str, target: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(rels_xml);
+    if text.to_ascii_lowercase().contains(&target.to_ascii_lowercase()) {
+        return rels_xml.to_vec();
+    }
+    let tag = format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{target}\"/>");
+    if let Some(idx) = text.rfind("</Relationships>") {
+        let mut out = String::with_capacity(text.len() + tag.len());
+        out.push_str(&text[..idx]);
+        out.push_str(&tag);
+        out.push_str(&text[idx..]);
+        out.into_bytes()
+    } else {
+        rels_xml.to_vec()
+    }
+}
+
+fn ensure_content_type_override(ct_xml: &[u8], part_name: &str, content_type: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(ct_xml);
+    if text
+        .to_ascii_lowercase()
+        .contains(&part_name.to_ascii_lowercase())
+    {
+        return ct_xml.to_vec();
+    }
+    let tag = format!("<Override PartName=\"{part_name}\" ContentType=\"{content_type}\"/>");
+    if let Some(idx) = text.rfind("</Types>") {
+        let mut out = String::with_capacity(text.len() + tag.len());
+        out.push_str(&text[..idx]);
+        out.push_str(&tag);
+        out.push_str(&text[idx..]);
+        out.into_bytes()
+    } else {
+        ct_xml.to_vec()
+    }
 }
 
 fn read_validated_entries(bytes: &[u8]) -> Result<Vec<SafeEntry>, String> {
@@ -1513,5 +1967,39 @@ mod tests {
         if let Err(msg) = res {
             assert!(msg.contains("zip bomb") || msg.contains("ratio"));
         }
+    }
+
+    #[test]
+    fn docx_edit_updates_core_app_and_custom_xml_and_preserves_timestamps() {
+        let docx = build_zip(&[
+            (
+                "[Content_Types].xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#,
+            ),
+            ("word/document.xml", br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>"#),
+            ("docProps/core.xml", br#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>OLD_CREATOR</dc:creator></cp:coreProperties>"#),
+        ]);
+
+        let mut patch = MetadataEditPatch {
+            strip_other_tags: true,
+            ..MetadataEditPatch::default()
+        };
+        patch.fields.insert("title".into(), "Q4 & Final".into());
+        patch.fields.insert("author".into(), "Editorial Desk".into());
+        patch.fields.insert("company".into(), "Field Studio".into());
+        patch.custom_fields.insert("Release".into(), "2026-R4".into());
+
+        let out = crate::edit(&docx, "brief.docx", &patch);
+        assert_eq!(out.report.status, Some(crate::Status::Pass));
+        assert!(out.output.is_some());
+        assert!(out.report.after.iter().any(|f| f.field == "dc:title" && f.value == "Q4 & Final"));
+        assert!(out.report.after.iter().any(|f| f.field == "dc:creator" && f.value == "Editorial Desk"));
+        assert!(out.report.after.iter().any(|f| f.field == "Company" && f.value == "Field Studio"));
+        assert!(out.report.after.iter().any(|f| f.field == "Release" && f.value == "2026-R4"));
+        assert!(!out.report.after.iter().any(|f| f.value == "OLD_CREATOR"));
     }
 }

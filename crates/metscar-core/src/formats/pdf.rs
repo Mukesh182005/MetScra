@@ -23,7 +23,8 @@ use crate::details::{base_details, truncate_preview};
 use crate::formats::{jpeg, xmp};
 use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
 use crate::model::{
-    ContentSection, DetailItem, FileDetails, Finding, Risk, StructureAction, StructureNode,
+    ContentSection, DetailItem, FileDetails, Finding, MetadataEditPatch, PdfSanitizeOptions, Risk,
+    StructureAction, StructureNode,
 };
 use crate::risk::{build_with_assessment, make_finding, sanitize_value, sort_findings, Assessment};
 
@@ -98,6 +99,443 @@ pub fn clean(bytes: &[u8]) -> Result<PdfClean, String> {
         bytes: out,
         warnings: Vec::new(),
     })
+}
+
+/// Deep interactive PDF Sanitizer (`04 Tools -> PDF -> Sanitize PDF`).
+/// Refuses encrypted and signed PDFs, applies the user's selected hazard removals,
+/// prunes unreferenced objects, and writes a fresh single-revision PDF copy.
+pub fn sanitize(bytes: &[u8], opts: &PdfSanitizeOptions) -> Result<PdfClean, String> {
+    let mut doc = load_and_guard(bytes)?;
+    let _ = analyze(&doc, bytes)?;
+    let mut warnings = Vec::new();
+
+    // 1. Metadata (/Info, /ID, /Metadata XMP, /PieceInfo)
+    if opts.strip_metadata {
+        strip_pdf_metadata(&mut doc);
+    }
+
+    // Collect root /Catalog ID for catalog-level removals
+    let root_id: Option<ObjectId> = doc
+        .trailer
+        .get(b"Root")
+        .ok()
+        .and_then(|o| o.as_reference().ok());
+
+    // 2. JavaScript, /OpenAction, /AA, /Launch
+    if opts.strip_javascript {
+        if let Some(rid) = root_id {
+            if let Ok(Object::Dictionary(root)) = doc.get_object_mut(rid) {
+                root.remove(b"OpenAction");
+                root.remove(b"AA");
+            }
+            // Remove /Names -> /JavaScript if present
+            if let Some(names_id) = get_ref_in_dict(&doc, rid, b"Names") {
+                if let Ok(Object::Dictionary(names)) = doc.get_object_mut(names_id) {
+                    names.remove(b"JavaScript");
+                }
+            } else if let Ok(Object::Dictionary(root)) = doc.get_object_mut(rid) {
+                if let Ok(Object::Dictionary(names)) = root.get_mut(b"Names") {
+                    names.remove(b"JavaScript");
+                }
+            }
+        }
+
+        let mut js_ids: Vec<ObjectId> = Vec::new();
+        for (&id, obj) in &mut doc.objects {
+            if let Object::Dictionary(d) = obj {
+                d.remove(b"AA");
+                d.remove(b"OpenAction");
+                if name_eq(d, b"S", b"JavaScript") || name_eq(d, b"S", b"Launch") || d.has(b"JS") {
+                    d.remove(b"JS");
+                    d.remove(b"S");
+                    js_ids.push(id);
+                }
+            } else if let Object::Stream(s) = obj {
+                s.dict.remove(b"AA");
+            }
+        }
+        // Strip /A references pointing to removed JS/Launch action objects
+        let js_set: HashSet<ObjectId> = js_ids.iter().copied().collect();
+        for obj in doc.objects.values_mut() {
+            if let Object::Dictionary(d) = obj {
+                let drop_a = match d.get(b"A") {
+                    Ok(Object::Reference(aid)) => js_set.contains(aid),
+                    Ok(Object::Dictionary(ad)) => {
+                        name_eq(ad, b"S", b"JavaScript")
+                            || name_eq(ad, b"S", b"Launch")
+                            || ad.has(b"JS")
+                    }
+                    _ => false,
+                };
+                if drop_a {
+                    d.remove(b"A");
+                }
+            }
+        }
+        for id in js_ids {
+            doc.objects.remove(&id);
+        }
+    }
+
+    // 3. Attachments (/Names -> /EmbeddedFiles, /AF, /EF, /Collection, Filespec/EmbeddedFile, FileAttachment annots)
+    if opts.strip_attachments {
+        if let Some(rid) = root_id {
+            if let Some(names_id) = get_ref_in_dict(&doc, rid, b"Names") {
+                if let Ok(Object::Dictionary(names)) = doc.get_object_mut(names_id) {
+                    names.remove(b"EmbeddedFiles");
+                }
+            } else if let Ok(Object::Dictionary(root)) = doc.get_object_mut(rid) {
+                if let Ok(Object::Dictionary(names)) = root.get_mut(b"Names") {
+                    names.remove(b"EmbeddedFiles");
+                }
+            }
+            if let Ok(Object::Dictionary(root)) = doc.get_object_mut(rid) {
+                root.remove(b"AF");
+                root.remove(b"Collection");
+            }
+        }
+
+        let mut attach_ids: Vec<ObjectId> = Vec::new();
+        for (&id, obj) in &mut doc.objects {
+            let dict = match obj {
+                Object::Dictionary(d) => d,
+                Object::Stream(s) => &mut s.dict,
+                _ => continue,
+            };
+            dict.remove(b"AF");
+            dict.remove(b"EF");
+            if name_eq(dict, b"Type", b"Filespec")
+                || name_eq(dict, b"Type", b"EmbeddedFile")
+                || name_eq(dict, b"Subtype", b"FileAttachment")
+            {
+                attach_ids.push(id);
+            }
+        }
+        let attach_set: HashSet<ObjectId> = attach_ids.iter().copied().collect();
+        filter_page_annots(&mut doc, |ad, oid| {
+            let is_att = oid.is_some_and(|i| attach_set.contains(&i))
+                || ad.is_some_and(|d| name_eq(d, b"Subtype", b"FileAttachment"));
+            !is_att
+        });
+        for id in attach_ids {
+            doc.objects.remove(&id);
+        }
+    }
+
+    // 4. Annotations (non-Widget page annotations & comments)
+    if opts.strip_annotations {
+        let mut annot_ids: Vec<ObjectId> = Vec::new();
+        for (&id, obj) in &doc.objects {
+            if let Object::Dictionary(d) = obj {
+                let is_annot =
+                    name_eq(d, b"Type", b"Annot") || (d.has(b"Subtype") && d.has(b"Rect"));
+                if is_annot && !name_eq(d, b"Subtype", b"Widget") {
+                    annot_ids.push(id);
+                }
+            }
+        }
+        let annot_set: HashSet<ObjectId> = annot_ids.iter().copied().collect();
+        filter_page_annots(&mut doc, |ad, oid| {
+            let is_removed = oid.is_some_and(|i| annot_set.contains(&i))
+                || ad.is_some_and(|d| !name_eq(d, b"Subtype", b"Widget"));
+            !is_removed
+        });
+        for id in annot_ids {
+            doc.objects.remove(&id);
+        }
+    }
+
+    // 5. Form values (/V, /RV, /AP on form fields + /AcroForm -> /XFA)
+    if opts.clear_form_values {
+        if let Some(rid) = root_id {
+            if let Some(acro_id) = get_ref_in_dict(&doc, rid, b"AcroForm") {
+                if let Ok(Object::Dictionary(acro)) = doc.get_object_mut(acro_id) {
+                    acro.remove(b"XFA");
+                }
+            } else if let Ok(Object::Dictionary(root)) = doc.get_object_mut(rid) {
+                if let Ok(Object::Dictionary(acro)) = root.get_mut(b"AcroForm") {
+                    acro.remove(b"XFA");
+                }
+            }
+        }
+        for obj in doc.objects.values_mut() {
+            if let Object::Dictionary(d) = obj {
+                if (d.has(b"FT") || d.has(b"T")) && !name_eq(d, b"FT", b"Sig") {
+                    d.remove(b"V");
+                    d.remove(b"RV");
+                    d.remove(b"AP");
+                }
+            }
+        }
+    }
+
+    // 6. Page thumbnails (/Thumb)
+    if opts.strip_thumbnails {
+        let page_ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+        for pid in page_ids {
+            if let Ok(Object::Dictionary(page)) = doc.get_object_mut(pid) {
+                page.remove(b"Thumb");
+            }
+        }
+    }
+
+    // 7. Clean embedded JPEG (DCTDecode) image XObjects losslessly!
+    if opts.clean_embedded_images {
+        let image_ids: Vec<ObjectId> = doc
+            .objects
+            .iter()
+            .filter_map(|(&id, obj)| match obj {
+                Object::Stream(s)
+                    if name_eq(&s.dict, b"Subtype", b"Image") && is_dct_filter(&s.dict) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect();
+
+        for img_id in image_ids {
+            if let Ok(Object::Stream(stream)) = doc.get_object_mut(img_id) {
+                if let Ok(cleaned_img) = jpeg::clean(&stream.content) {
+                    for w in cleaned_img.warnings {
+                        warnings.push(format!("Embedded Image ({} {}): {w}", img_id.0, img_id.1));
+                    }
+                    let new_len = cleaned_img.bytes.len() as i64;
+                    stream.content = cleaned_img.bytes;
+                    stream.dict.set("Length", Object::Integer(new_len));
+                }
+            }
+        }
+    }
+
+    // 8. Prune unreferenced objects & full rewrite (also removes leading/trailing junk bytes).
+    doc.prune_objects();
+    doc.renumber_objects();
+
+    let mut out = Vec::with_capacity(bytes.len());
+    doc.save_to(&mut out)
+        .map_err(|e| format!("Failed writing sanitized PDF: {e}"))?;
+
+    if !opts.strip_trailing_bytes {
+        // Note: lopdf always writes a clean rewritten trailer; inform user transparently if trailing existed.
+        let trailing = trailing_bytes_after_last_eof(bytes);
+        if trailing > 0 {
+            warnings.push(
+                "Full PDF rewrite always normalizes EOF structure and drops non-standard bytes after %%EOF."
+                    .into(),
+            );
+        }
+    }
+
+    Ok(PdfClean {
+        bytes: out,
+        warnings,
+    })
+}
+
+/// Explicit opt-in PDF `/Info` metadata editor (`name.edited.pdf`).
+/// Refuses encrypted and signed PDFs, writes ONLY user-chosen fields cleanly,
+/// drops stale XMP so `/Info` and XMP never disagree, and rewrites the PDF cleanly.
+pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<PdfClean, String> {
+    let mut doc = load_and_guard(bytes)?;
+    let _ = analyze(&doc, bytes)?;
+
+    // Preserve untouched existing /Info dictionary entries when strip_other_tags == false.
+    let mut new_info = Dictionary::new();
+    if !patch.strip_other_tags {
+        if let Ok(info_obj) = doc.trailer.get(b"Info") {
+            if let Some(existing) = resolve_dict(&doc, info_obj) {
+                for (k, v) in existing.iter() {
+                    new_info.set(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    // Always drop old /Metadata XMP streams & /PieceInfo so stale XMP does not conflict with edited /Info.
+    strip_pdf_metadata(&mut doc);
+
+    // Apply canonical /Info fields (empty string removes that key).
+    for (k, raw_val) in &patch.fields {
+        let Some(pdf_key) = canonical_pdf_info_key(k) else {
+            continue;
+        };
+        let trimmed = raw_val.trim();
+        if trimmed.is_empty() {
+            new_info.remove(pdf_key.as_bytes());
+        } else {
+            new_info.set(pdf_key, encode_pdf_string(trimmed));
+        }
+    }
+
+    // Apply custom /Info keys.
+    for (k, raw_val) in &patch.custom_fields {
+        let safe_key = sanitize_pdf_name(k)?;
+        let trimmed = raw_val.trim();
+        if trimmed.is_empty() {
+            new_info.remove(safe_key.as_bytes());
+        } else {
+            new_info.set(safe_key, encode_pdf_string(trimmed));
+        }
+    }
+
+    if !new_info.is_empty() {
+        let info_id = doc.add_object(Object::Dictionary(new_info));
+        doc.trailer.set("Info", Object::Reference(info_id));
+    }
+
+    doc.prune_objects();
+    doc.renumber_objects();
+
+    let mut out = Vec::with_capacity(bytes.len() + 512);
+    doc.save_to(&mut out)
+        .map_err(|e| format!("Failed writing edited PDF: {e}"))?;
+
+    Ok(PdfClean {
+        bytes: out,
+        warnings: Vec::new(),
+    })
+}
+
+fn strip_pdf_metadata(doc: &mut Document) {
+    doc.trailer.remove(b"Info");
+    doc.trailer.remove(b"ID");
+
+    let mut metadata_ids: Vec<ObjectId> = Vec::new();
+    for (&id, obj) in &mut doc.objects {
+        match obj {
+            Object::Dictionary(dict) => {
+                if let Ok(Object::Reference(mid)) = dict.get(b"Metadata") {
+                    metadata_ids.push(*mid);
+                }
+                dict.remove(b"Metadata");
+                dict.remove(b"PieceInfo");
+                if is_metadata_dict(dict) {
+                    metadata_ids.push(id);
+                }
+            }
+            Object::Stream(stream) => {
+                if let Ok(Object::Reference(mid)) = stream.dict.get(b"Metadata") {
+                    metadata_ids.push(*mid);
+                }
+                stream.dict.remove(b"Metadata");
+                stream.dict.remove(b"PieceInfo");
+                if is_metadata_dict(&stream.dict) {
+                    metadata_ids.push(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    for id in metadata_ids {
+        doc.objects.remove(&id);
+    }
+}
+
+fn get_ref_in_dict(doc: &Document, dict_id: ObjectId, key: &[u8]) -> Option<ObjectId> {
+    let Object::Dictionary(d) = doc.get_object(dict_id).ok()? else {
+        return None;
+    };
+    d.get(key).ok()?.as_reference().ok()
+}
+
+fn filter_page_annots<F>(doc: &mut Document, keep_fn: F)
+where
+    F: Fn(Option<&Dictionary>, Option<ObjectId>) -> bool,
+{
+    let page_ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    for pid in page_ids {
+        // Resolve the /Annots array (either inline on page or indirect reference).
+        let annots_ref = get_ref_in_dict(doc, pid, b"Annots");
+        let existing_items: Option<Vec<Object>> = if let Some(aid) = annots_ref {
+            match doc.get_object(aid) {
+                Ok(Object::Array(arr)) => Some(arr.clone()),
+                _ => None,
+            }
+        } else {
+            match doc.get_object(pid) {
+                Ok(Object::Dictionary(p)) => match p.get(b"Annots") {
+                    Ok(Object::Array(arr)) => Some(arr.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+
+        let Some(items) = existing_items else {
+            continue;
+        };
+
+        let mut kept: Vec<Object> = Vec::with_capacity(items.len());
+        for item in items {
+            let (dict_opt, id_opt) = match &item {
+                Object::Reference(rid) => match doc.get_object(*rid) {
+                    Ok(Object::Dictionary(d)) => (Some(d), Some(*rid)),
+                    _ => (None, Some(*rid)),
+                },
+                Object::Dictionary(d) => (Some(d), None),
+                _ => (None, None),
+            };
+            if keep_fn(dict_opt, id_opt) {
+                kept.push(item);
+            }
+        }
+
+        if kept.is_empty() {
+            if let Ok(Object::Dictionary(p)) = doc.get_object_mut(pid) {
+                p.remove(b"Annots");
+            }
+        } else if let Some(aid) = annots_ref {
+            doc.objects.insert(aid, Object::Array(kept));
+        } else if let Ok(Object::Dictionary(p)) = doc.get_object_mut(pid) {
+            p.set("Annots", Object::Array(kept));
+        }
+    }
+}
+
+fn canonical_pdf_info_key(key: &str) -> Option<&'static str> {
+    match key.to_ascii_lowercase().as_str() {
+        "title" => Some("Title"),
+        "author" | "artist" => Some("Author"),
+        "subject" => Some("Subject"),
+        "keywords" => Some("Keywords"),
+        "creator" | "software" => Some("Creator"),
+        "producer" => Some("Producer"),
+        "creation_date" | "creationdate" | "datetime" => Some("CreationDate"),
+        "mod_date" | "moddate" => Some("ModDate"),
+        _ => None,
+    }
+}
+
+fn sanitize_pdf_name(raw: &str) -> Result<String, String> {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+            out.push(ch);
+        }
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return Err(format!(
+            "Invalid PDF /Info key '{raw}' (use ASCII letters, digits, '_', '-' or '.')."
+        ));
+    }
+    Ok(out)
+}
+
+fn encode_pdf_string(s: &str) -> Object {
+    if s.is_ascii() {
+        Object::string_literal(s)
+    } else {
+        let mut bytes = Vec::with_capacity(2 + s.len() * 2);
+        bytes.extend_from_slice(&[0xFE, 0xFF]);
+        for unit in s.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_be_bytes());
+        }
+        Object::String(bytes, lopdf::StringFormat::Hexadecimal)
+    }
 }
 
 fn load_and_guard(bytes: &[u8]) -> Result<Document, String> {
@@ -1326,5 +1764,74 @@ mod tests {
         if let Ok(r) = ins {
             assert!(!r.findings.iter().any(|f| f.field == "Incremental Update History"));
         }
+    }
+
+    #[test]
+    fn pdf_sanitize_strips_js_annotations_and_forms_and_edit_round_trips() {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let annot_id = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![10.into(), 10.into(), 30.into(), 30.into()],
+            "T" => Object::String(b"REVIEWER".to_vec(), StringFormat::Literal),
+            "Contents" => Object::String(b"Secret note".to_vec(), StringFormat::Literal),
+        });
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 300.into(), 400.into()],
+            "Annots" => vec![annot_id.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let field_id = doc.add_object(dictionary! {
+            "FT" => "Tx",
+            "T" => Object::String(b"Email".to_vec(), StringFormat::Literal),
+            "V" => Object::String(b"alice@example.com".to_vec(), StringFormat::Literal),
+        });
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "OpenAction" => dictionary! { "S" => "JavaScript", "JS" => Object::String(b"app.alert(1)".to_vec(), StringFormat::Literal) },
+            "AcroForm" => dictionary! { "Fields" => vec![field_id.into()] },
+        });
+        doc.trailer.set("Root", catalog_id);
+        let info_id = doc.add_object(dictionary! {
+            "Author" => Object::String(b"OLD_AUTHOR".to_vec(), StringFormat::Literal),
+        });
+        doc.trailer.set("Info", info_id);
+
+        let mut buf = Vec::new();
+        let _ = doc.save_to(&mut buf);
+
+        let san = sanitize(&buf, &PdfSanitizeOptions::default());
+        assert!(san.is_ok());
+        if let Ok(s) = san {
+            let after = inspect(&s.bytes);
+            assert!(after.is_ok());
+            if let Ok(a) = after {
+                assert!(a.findings.is_empty(), "expected 0 findings after sanitize, got {:?}", a.findings);
+            }
+        }
+
+        // Explicit PDF edit round-trip
+        let mut patch = MetadataEditPatch {
+            strip_other_tags: true,
+            ..MetadataEditPatch::default()
+        };
+        patch.fields.insert("title".into(), "Field Atlas".into());
+        patch.fields.insert("author".into(), "Desk Lead".into());
+        let ed = crate::edit(&buf, "atlas.pdf", &patch);
+        assert_eq!(ed.report.status, Some(crate::Status::Pass));
+        assert!(ed.report.after.iter().any(|f| f.field == "Title" && f.value == "Field Atlas"));
+        assert!(ed.report.after.iter().any(|f| f.field == "Author" && f.value == "Desk Lead"));
+        assert!(!ed.report.after.iter().any(|f| f.value == "OLD_AUTHOR"));
     }
 }

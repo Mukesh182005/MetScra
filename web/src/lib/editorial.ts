@@ -85,8 +85,8 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     options: [
       { id: "pdf-viewer", label: "Metadata Viewer", desc: "Full PDF X-Ray: /Info, XMP, fonts, URIs, annotations, attachments, forms, JS, OCG layers & trailing bytes.", live: true },
       { id: "pdf-remover", label: "Metadata Remover", desc: "Strip /Info, XMP, unused objects & trailing bytes into a freshly rewritten PDF (refuses encrypted/signed).", live: true },
-      { id: "pdf-sanitize", label: "Sanitize PDF", desc: "Deep 8-check sanitizer stripping JS, Attachments, Annotations, Form values, Thumbnails & embedded image EXIF.", live: false, phaseNote: "Phase C — Deep PDF Sanitizer" },
-      { id: "pdf-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Author, Subject, Keywords, Creator, Producer & dates into name.edited.pdf.", live: false, phaseNote: "Phase C — PDF Metadata Editor" },
+      { id: "pdf-sanitize", label: "Sanitize PDF", desc: "Deep 8-check sanitizer stripping JS, Attachments, Annotations, Form values, Thumbnails & embedded image EXIF.", live: true },
+      { id: "pdf-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Author, Subject, Keywords, Creator, Producer & dates into name.edited.pdf.", live: true },
     ],
   },
   {
@@ -99,7 +99,7 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     options: [
       { id: "docs-viewer", label: "Metadata Viewer", desc: "Full DOCX X-Ray: core/app/custom.xml, comments, tracked changes, rsids, hidden text, macros & ZIP entries.", live: true },
       { id: "docs-remover", label: "Metadata Remover", desc: "Empty docProps, remove thumbnail, clean embedded JPEG/PNG images & normalize ZIP timestamps to 1980-01-01.", live: true },
-      { id: "docs-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Author, Company, Manager, Subject, Keywords & custom properties into name.edited.docx.", live: false, phaseNote: "Phase C — Docs Metadata Editor" },
+      { id: "docs-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Author, Company, Manager, Subject, Keywords & custom properties into name.edited.docx.", live: true },
     ],
   },
   {

@@ -12,7 +12,8 @@ import { AiAuditTool } from "../components/AiAuditTool";
 import { GlideTabs, Label, PageHero } from "../components/EditorialUI";
 import { FileWorkbench } from "../components/FileWorkbench";
 import { InspectorCard, RecentCard } from "../components/InspectorSidebar";
-import { MetadataEditorPanel } from "../components/MetadataEditorPanel";
+import { MetadataEditorPanel, type EditorKind } from "../components/MetadataEditorPanel";
+import { PdfSanitizePanel } from "../components/PdfSanitizePanel";
 import type { AiAuditReport } from "../generated/AiAuditReport";
 import type { AiCleanOptions } from "../generated/AiCleanOptions";
 import type { AiCleanOutcome } from "../generated/AiCleanOutcome";
@@ -145,7 +146,15 @@ export function ToolsWorkspacePage({
     activeOption.id === "pdf-remover" ||
     activeOption.id === "docs-remover" ||
     activeOption.id === "text-pii-cleaner";
-  const isImageEditorOption = activeOption.id === "image-editor";
+  const isPdfSanitizeOption = activeOption.id === "pdf-sanitize";
+  const editorKind: EditorKind | null =
+    activeOption.id === "image-editor"
+      ? "image"
+      : activeOption.id === "pdf-editor"
+        ? "pdf"
+        : activeOption.id === "docs-editor"
+          ? "docs"
+          : null;
   const isAiTextOption = activeOption.id === "text-ai-audit" || activeOption.id === "text-ai-changer";
   const activeCleanMode: CleanMode =
     activeOption.id === "image-exif"
@@ -340,8 +349,25 @@ export function ToolsWorkspacePage({
               />
             )}
 
-            {isImageEditorOption && (
+            {isPdfSanitizeOption && (
+              <PdfSanitizePanel
+                file={file}
+                report={report}
+                cleanOutcome={cleanOutcome}
+                dragging={dragging}
+                setDragging={setDragging}
+                busy={busy}
+                fileError={fileError}
+                onPickFile={onPickFile}
+                onClean={onClean}
+                onBackToInspection={onBackToInspection}
+                onReset={onResetFile}
+              />
+            )}
+
+            {editorKind && (
               <MetadataEditorPanel
+                kind={editorKind}
                 file={file}
                 report={report}
                 cleanOutcome={cleanOutcome}
