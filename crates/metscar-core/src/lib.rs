@@ -1155,13 +1155,97 @@ pub fn output_file_name(file_name: &str, file_type: FileType, mode: CleanMode) -
     }
 }
 
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    let first = stem.split('.').next().unwrap_or("");
+    matches!(
+        first.to_ascii_lowercase().as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
+fn is_unsafe_filename_char(ch: char) -> bool {
+    let code = ch as u32;
+    code <= 0x1F
+        || code == 0x7F
+        || (0x202A..=0x202E).contains(&code)
+        || (0x2066..=0x2069).contains(&code)
+}
+
 fn suffixed_file_name(file_name: &str, file_type: FileType, tag: &str) -> String {
-    let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-    let stem = match base.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() => stem,
-        _ => base,
+    let last_seg = file_name
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
+
+    // Strip any Windows drive prefix such as "C:photo.jpg"
+    let no_drive = match last_seg.as_bytes() {
+        [first, b':', ..] if first.is_ascii_alphabetic() => last_seg.get(2..).unwrap_or(last_seg),
+        _ => last_seg,
     };
-    let stem = if stem.is_empty() { "file" } else { stem };
+
+    // Remove control & BiDi override characters and replace Windows-forbidden chars
+    let mut cleaned = String::with_capacity(no_drive.len());
+    for ch in no_drive.chars() {
+        if is_unsafe_filename_char(ch) {
+            continue;
+        }
+        if matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+            cleaned.push('_');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let cleaned = cleaned.trim_matches(' ').trim_end_matches(['.', ' ']);
+
+    let raw_stem = match cleaned.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => cleaned,
+    };
+    let raw_stem = raw_stem.trim_end_matches(['.', ' ']);
+
+    let mut stem = if raw_stem.is_empty() || raw_stem.trim_matches(['.', ' ']).is_empty() {
+        "file".to_owned()
+    } else {
+        raw_stem.to_owned()
+    };
+
+    if is_windows_reserved_stem(&stem) {
+        stem.insert(0, '_');
+    }
+
+    if stem.chars().count() > limits::MAX_FILENAME_STEM_CHARS {
+        stem = stem
+            .chars()
+            .take(limits::MAX_FILENAME_STEM_CHARS)
+            .collect::<String>()
+            .trim_end_matches(['.', ' '])
+            .to_owned();
+        if stem.is_empty() || stem.trim_matches(['.', ' ']).is_empty() {
+            stem = "file".to_owned();
+        }
+    }
+
     format!("{stem}.{tag}.{}", file_type.extension())
 }
 
@@ -1345,6 +1429,106 @@ mod tests {
         assert_eq!(
             cln.report.details_after.as_ref().map(|d| d.sha256.as_str()),
             Some(expected_out_sha.as_str())
+        );
+    }
+
+    #[test]
+    fn sanitizes_hostile_derived_output_filenames() {
+        assert_eq!(
+            clean_file_name("../../etc/passwd.txt", FileType::Text),
+            "passwd.clean.txt"
+        );
+        assert_eq!(clean_file_name("..", FileType::Png), "file.clean.png");
+        assert_eq!(
+            clean_file_name("C:drive_relative.jpg", FileType::Jpeg),
+            "drive_relative.clean.jpg"
+        );
+        assert_eq!(clean_file_name("CON.jpg", FileType::Jpeg), "_CON.clean.jpg");
+        assert_eq!(clean_file_name("nul.pdf", FileType::Pdf), "_nul.clean.pdf");
+        assert_eq!(
+            clean_file_name("bad\x00name\r\n\u{202E}gpj.png", FileType::Png),
+            "badnamegpj.clean.png"
+        );
+        assert_eq!(
+            clean_file_name("a<b>c:d\"e|f?g*h.txt", FileType::Text),
+            "a_b_c_d_e_f_g_h.clean.txt"
+        );
+        let huge = format!("{}.pdf", "x".repeat(300));
+        let out = sanitized_file_name(&huge, FileType::Pdf);
+        assert!(out.len() <= limits::MAX_FILENAME_STEM_CHARS + ".sanitized.pdf".len());
+        assert!(out.ends_with(".sanitized.pdf"));
+    }
+
+    #[test]
+    fn rejects_oversized_declared_image_dimensions_and_truncated_parsers() {
+        // 1. PNG with 50,000 x 50,000 IHDR (valid CRC) -> rejected cleanly before decode.
+        let mut big_png = Vec::from(&b"\x89PNG\r\n\x1a\n"[..]);
+        let mut ihdr = [0_u8; 13];
+        ihdr[0..4].copy_from_slice(&50_000_u32.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&50_000_u32.to_be_bytes());
+        ihdr[8] = 8;
+        ihdr[9] = 2;
+        let mut hasher = crc32fast::Hasher::new();
+        hasher.update(b"IHDR");
+        hasher.update(&ihdr);
+        let crc = hasher.finalize();
+        big_png.extend_from_slice(&13_u32.to_be_bytes());
+        big_png.extend_from_slice(b"IHDR");
+        big_png.extend_from_slice(&ihdr);
+        big_png.extend_from_slice(&crc.to_be_bytes());
+        let png_rep = inspect(&big_png, "pixel_bomb.png");
+        assert_eq!(png_rep.status, Some(Status::Error));
+        assert!(
+            png_rep.errors.iter().any(|e| e.contains("safety limit")),
+            "expected dimension limit error, got: {:?}",
+            png_rep.errors
+        );
+
+        // 2. JPEG with 40,000 x 40,000 SOF0 header -> rejected cleanly without panic.
+        let mut big_jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8];
+        big_jpg.extend_from_slice(&40_000_u16.to_be_bytes()); // height
+        big_jpg.extend_from_slice(&40_000_u16.to_be_bytes()); // width
+        big_jpg.extend_from_slice(&[1, 1, 0x11, 0]);
+        big_jpg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0, 0x00, 0xFF, 0xD9]);
+        let jpg_rep = inspect(&big_jpg, "pixel_bomb.jpg");
+        assert_eq!(jpg_rep.status, Some(Status::Error));
+        assert!(
+            jpg_rep.errors.iter().any(|e| e.contains("safety limit")),
+            "expected JPEG dimension limit error, got: {:?}",
+            jpg_rep.errors
+        );
+
+        // 3. Truncated PDF, WAV, MP4, WebM fail closed with ERROR (never PASS or panic).
+        for (bytes, name) in [
+            (b"%PDF-1.7\n1 0 obj\n<< /Type".as_slice(), "trunc.pdf"),
+            (
+                b"RIFF\xFF\xFF\xFF\x7FWAVEfmt \x10\x00\x00\x00".as_slice(),
+                "trunc.wav",
+            ),
+            (
+                b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x10\x00moov".as_slice(),
+                "trunc.mp4",
+            ),
+            (
+                &[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86][..],
+                "trunc.webm",
+            ),
+        ] {
+            let r = inspect(bytes, name);
+            assert_eq!(
+                r.status,
+                Some(Status::Error),
+                "truncated {name} must return ERROR"
+            );
+        }
+
+        // 4. Oversized AI audit text (> 2 MB) fails closed cleanly.
+        let huge_text = "a".repeat(limits::MAX_AI_TEXT_BYTES + 16);
+        let ai_rep = ai_audit::audit_text(&huge_text);
+        assert!(
+            ai_rep.errors.iter().any(|e| e.contains("safety limit")),
+            "oversized AI text should report safety limit error: {:?}",
+            ai_rep.errors
         );
     }
 }

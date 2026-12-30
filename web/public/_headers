@@ -1,7 +1,22 @@
+# Cloudflare Pages security and cache headers for MetScar (100% offline Rust/WASM SPA).
+# Comments start with # per Cloudflare Pages _headers syntax.
+# Note: HSTS is intentionally omitted until a custom HTTPS-only hosting domain is finalized.
+
 /*
-  Cloudflare Pages security headers.
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()
   Cross-Origin-Opener-Policy: same-origin
+
+# SPA entry documents must revalidate so clients always resolve fresh hashed asset bundles.
+/
+  Cache-Control: no-cache, must-revalidate
+
+/index.html
+  Cache-Control: no-cache, must-revalidate
+
+# Content-hashed build assets are immutable for one year.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

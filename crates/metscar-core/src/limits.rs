@@ -32,3 +32,27 @@ pub const MAX_TEXT_PREVIEW_CHARS: usize = 4_000;
 
 /// Maximum rows included in `FileDetails::structure` before summarizing the remainder.
 pub const MAX_STRUCTURE_NODES: usize = 500;
+
+/// Maximum width or height (in pixels) accepted for JPEG/PNG headers before downstream decode.
+pub const MAX_IMAGE_DIMENSION: u32 = 32_768;
+
+/// Maximum total pixel count (width × height) accepted for JPEG/PNG headers (100 megapixels).
+pub const MAX_IMAGE_PIXELS: u64 = 100_000_000;
+
+/// Maximum chunks or segments walked inside a single PNG or JPEG file.
+pub const MAX_IMAGE_SEGMENTS: usize = 16_384;
+
+/// Maximum PDF indirect objects accepted before deep traversal.
+pub const MAX_PDF_OBJECTS: usize = 50_000;
+
+/// Maximum PDF pages accepted before deep traversal.
+pub const MAX_PDF_PAGES: usize = 2_000;
+
+/// Maximum container chunks or metadata blocks walked in WAV/FLAC audio files.
+pub const MAX_AUDIO_CHUNKS: usize = 8_192;
+
+/// Largest text payload accepted by the offline AI audit/clean engine (2 MB).
+pub const MAX_AI_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum character count kept in a derived output filename stem (before `.clean.<ext>`).
+pub const MAX_FILENAME_STEM_CHARS: usize = 120;

@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 
 use crate::details::base_details;
 use crate::formats::{exif, iptc, xmp};
-use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
+use crate::limits::{
+    MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, MAX_IMAGE_SEGMENTS, MAX_METADATA_TEXT_BYTES,
+    MAX_STRUCTURE_NODES,
+};
 use crate::model::{
     CleanMode, ContentSection, DetailItem, FileDetails, Finding, MetadataEditPatch, Risk,
     StructureAction, StructureNode,
@@ -1143,6 +1146,11 @@ fn walk_jpeg(bytes: &[u8]) -> Result<ParsedJpeg<'_>, String> {
     let mut saw_sof = false;
 
     loop {
+        if pieces.len() >= MAX_IMAGE_SEGMENTS {
+            return Err(format!(
+                "JPEG contains more than {MAX_IMAGE_SEGMENTS} segments (exceeds safety limit)."
+            ));
+        }
         let seg_offset = pos as u64;
         let Some(&first) = bytes.get(pos) else {
             return Err("Truncated JPEG (missing EOI marker).".into());
@@ -1200,6 +1208,26 @@ fn walk_jpeg(bytes: &[u8]) -> Result<ParsedJpeg<'_>, String> {
                     return Err(format!("Truncated JPEG segment 0x{marker:02X}."));
                 };
                 pos = payload_end;
+
+                if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+                    if let (Some(h), Some(w)) = (read_u16_be(payload, 1), read_u16_be(payload, 3)) {
+                        if w == 0 {
+                            return Err("JPEG image has invalid zero width.".into());
+                        }
+                        let (w32, h32) = (u32::from(w), u32::from(h));
+                        if w32 > MAX_IMAGE_DIMENSION || h32 > MAX_IMAGE_DIMENSION {
+                            return Err(format!(
+                                "JPEG image dimensions ({w}x{h}) exceed the {MAX_IMAGE_DIMENSION} px safety limit."
+                            ));
+                        }
+                        if u64::from(w32).saturating_mul(u64::from(h32)) > MAX_IMAGE_PIXELS {
+                            return Err(format!(
+                                "JPEG image pixel count ({w}x{h}) exceeds the {} megapixel safety limit.",
+                                MAX_IMAGE_PIXELS / 1_000_000
+                            ));
+                        }
+                    }
+                }
 
                 if marker == 0xDA {
                     saw_sos = true;

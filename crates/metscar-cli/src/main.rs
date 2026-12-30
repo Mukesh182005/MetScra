@@ -18,7 +18,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::panic;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use metscar_core::{
@@ -216,9 +216,11 @@ fn run(args: &Args) -> ExitCode {
                     .clone()
                     .or_else(|| args.file.parent().map(Path::to_path_buf))
                     .unwrap_or_else(|| PathBuf::from("."));
-                let path = dir.join(metscar_core::edited_file_name(&name, report.file_type));
-                match write_new(&path, &out) {
-                    Ok(()) => written = Some(path),
+                let out_name = metscar_core::edited_file_name(&name, report.file_type);
+                match safe_output_path(&dir, &out_name)
+                    .and_then(|p| write_new(&p, &out).map(|()| p))
+                {
+                    Ok(path) => written = Some(path),
                     Err(msg) => {
                         report.errors.push(msg);
                         report.status = Some(Status::Error);
@@ -250,13 +252,9 @@ fn run(args: &Args) -> ExitCode {
                 .clone()
                 .or_else(|| args.file.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| PathBuf::from("."));
-            let path = dir.join(metscar_core::output_file_name(
-                &name,
-                report.file_type,
-                options.mode,
-            ));
-            match write_new(&path, &out) {
-                Ok(()) => written = Some(path),
+            let out_name = metscar_core::output_file_name(&name, report.file_type, options.mode);
+            match safe_output_path(&dir, &out_name).and_then(|p| write_new(&p, &out).map(|()| p)) {
+                Ok(path) => written = Some(path),
                 Err(msg) => {
                     report.errors.push(msg);
                     report.status = Some(Status::Error);
@@ -299,6 +297,24 @@ fn read_input(path: &Path) -> Result<Vec<u8>, String> {
         ));
     }
     fs::read(path).map_err(|e| format!("Cannot read {label}: {e}"))
+}
+
+/// Belt-and-braces check ensuring a derived output filename is a single plain
+/// path component with no directory separators, traversal (`..`), drive prefix,
+/// or control characters before joining it onto `dir`.
+fn safe_output_path(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
+    if file_name.is_empty()
+        || file_name.contains(['/', '\\', '\0'])
+        || file_name.chars().any(|c| c.is_control())
+    {
+        return Err("Refused unsafe derived output filename.".into());
+    }
+    let candidate = Path::new(file_name);
+    let mut comps = candidate.components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(dir.join(candidate)),
+        _ => Err("Refused derived output filename that escapes the target directory.".into()),
+    }
 }
 
 /// Create the file only if it does not already exist.
@@ -510,5 +526,65 @@ mod tests {
                 && !msg.contains(r"C:\"),
             "error must not leak full local directory path: {msg}"
         );
+    }
+
+    #[test]
+    fn safe_output_path_blocks_traversal_absolute_drive_and_control_chars() {
+        let dir = Path::new("out_dir");
+        assert_eq!(
+            safe_output_path(dir, "photo.clean.jpg"),
+            Ok(PathBuf::from("out_dir").join("photo.clean.jpg"))
+        );
+        for hostile in [
+            "",
+            ".",
+            "..",
+            "../escape.jpg",
+            r"..\escape.jpg",
+            "/etc/passwd",
+            r"C:\Windows\evil.jpg",
+            "C:evil.jpg",
+            "sub/nested.jpg",
+            "bad\x00name.jpg",
+            "bad\nname.jpg",
+        ] {
+            assert!(
+                safe_output_path(dir, hostile).is_err(),
+                "expected safe_output_path to reject {hostile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_new_refuses_overwrite_and_redacts_parent_directory_path() {
+        let unique = format!(
+            "metscar_suite5_cli_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let dir = std::env::temp_dir().join(&unique);
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let target = dir.join("existing.clean.txt");
+
+        assert!(write_new(&target, b"original").is_ok());
+        let second = write_new(&target, b"overwrite-attempt");
+        let Err(msg) = second else {
+            assert!(second.is_err(), "write_new must refuse existing file");
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        };
+        assert!(msg.contains("existing.clean.txt"), "keeps basename: {msg}");
+        assert!(
+            !msg.contains(&unique),
+            "write error must not leak parent directory path: {msg}"
+        );
+        assert_eq!(
+            fs::read(&target).ok().as_deref(),
+            Some(b"original".as_slice())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

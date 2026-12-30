@@ -21,6 +21,7 @@ import type { Risk } from "../generated/Risk";
 import type { StructureAction } from "../generated/StructureAction";
 import { copyText, type CleanOutcome, type FileExtras } from "../lib/editorial";
 import { allowsDownload, fileTypeLabel, formatBytes, mimeForType, riskWord, statusLabel } from "../lib/status";
+import { isTrustedPreviewUrl, sanitizeDownloadFileName } from "../lib/urlSafety";
 import { CopyBtn, Cross, GlideTabs, Label, SkeletonPanel } from "./EditorialUI";
 
 export type WorkbenchMode = "inspect" | "clean" | "combined";
@@ -437,7 +438,7 @@ export function FileWorkbench(props: FileWorkbenchProps) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = outputName;
+    link.download = sanitizeDownloadFileName(outputName, `file.clean.${cleanRep.file_type}`);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1063,7 +1064,7 @@ export function FileWorkbench(props: FileWorkbenchProps) {
           )}
 
           {/* Editorial Plate & Sampled Palette for JPEG/PNG */}
-          {previewUrl && (report.file_type === "jpeg" || report.file_type === "png") && (
+          {isTrustedPreviewUrl(previewUrl) && previewUrl && (report.file_type === "jpeg" || report.file_type === "png") && (
             <figure className="relative border border-[var(--line-strong)] bg-[var(--surface)] p-3 shadow-[var(--shadow-soft)]">
               <Cross className="-left-2 -top-2" />
               <Cross className="-right-2 -top-2" />

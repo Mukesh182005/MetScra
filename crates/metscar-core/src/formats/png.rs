@@ -13,7 +13,10 @@ use flate2::read::ZlibDecoder;
 use crate::details::base_details;
 use crate::formats::jpeg::{looks_like_ai_text, ImageClean, ImageInspect};
 use crate::formats::{exif, xmp};
-use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
+use crate::limits::{
+    MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, MAX_IMAGE_SEGMENTS, MAX_METADATA_TEXT_BYTES,
+    MAX_STRUCTURE_NODES,
+};
 use crate::model::{
     CleanMode, ContentSection, DetailItem, Finding, MetadataEditPatch, Risk, StructureAction,
     StructureNode,
@@ -834,6 +837,11 @@ fn walk_png(bytes: &[u8]) -> Result<ParsedPng<'_>, String> {
     let mut saw_idat = false;
 
     loop {
+        if chunks.len() >= MAX_IMAGE_SEGMENTS {
+            return Err(format!(
+                "PNG contains more than {MAX_IMAGE_SEGMENTS} chunks (exceeds safety limit)."
+            ));
+        }
         let Some(len_u32) = read_u32_be(bytes, pos) else {
             return Err("Truncated PNG (missing IEND chunk).".into());
         };
@@ -875,6 +883,22 @@ fn walk_png(bytes: &[u8]) -> Result<ParsedPng<'_>, String> {
         if !saw_ihdr {
             if &kind != b"IHDR" || len != 13 {
                 return Err("PNG must begin with a 13-byte IHDR chunk.".into());
+            }
+            if let (Some(w), Some(h)) = (read_u32_be(data, 0), read_u32_be(data, 4)) {
+                if w == 0 || h == 0 {
+                    return Err("PNG image has invalid zero dimensions.".into());
+                }
+                if w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION {
+                    return Err(format!(
+                        "PNG image dimensions ({w}x{h}) exceed the {MAX_IMAGE_DIMENSION} px safety limit."
+                    ));
+                }
+                if u64::from(w).saturating_mul(u64::from(h)) > MAX_IMAGE_PIXELS {
+                    return Err(format!(
+                        "PNG image pixel count ({w}x{h}) exceeds the {} megapixel safety limit.",
+                        MAX_IMAGE_PIXELS / 1_000_000
+                    ));
+                }
             }
             saw_ihdr = true;
         }

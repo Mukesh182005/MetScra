@@ -7,10 +7,11 @@ import type { CleanOptions } from "../generated/CleanOptions";
 import type { MetadataEditPatch } from "../generated/MetadataEditPatch";
 import type { PdfSanitizeOptions } from "../generated/PdfSanitizeOptions";
 import type { Report } from "../generated/Report";
-import { allowsDownload, errorReport, parseReport } from "../lib/status";
+import { MAX_FILE_BYTES, allowsDownload, errorReport, parseReport } from "../lib/status";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 const TIMEOUT_MS = 30_000;
+const MAX_AI_TEXT_BYTES = 2 * 1024 * 1024;
 
 export const DEFAULT_PDF_SANITIZE_OPTIONS: PdfSanitizeOptions = {
   strip_metadata: true,
@@ -156,6 +157,13 @@ export class EngineClient {
   }
 
   async inspect(file: File, options?: Partial<CleanOptions>): Promise<Report> {
+    if (file.size > MAX_FILE_BYTES) {
+      return errorReport(
+        file.name,
+        file.size,
+        "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+      );
+    }
     const bytes = await file.arrayBuffer();
     const size = bytes.byteLength;
     const id = this.nextId++;
@@ -183,6 +191,17 @@ export class EngineClient {
   }
 
   async clean(file: File, options?: Partial<CleanOptions>): Promise<CleanRun> {
+    if (file.size > MAX_FILE_BYTES) {
+      return {
+        report: errorReport(
+          file.name,
+          file.size,
+          "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+        ),
+        outputBytes: null,
+        outputName: "",
+      };
+    }
     const bytes = await file.arrayBuffer();
     const size = bytes.byteLength;
     const id = this.nextId++;
@@ -220,6 +239,17 @@ export class EngineClient {
   }
 
   async edit(file: File, patch: Partial<MetadataEditPatch>): Promise<CleanRun> {
+    if (file.size > MAX_FILE_BYTES) {
+      return {
+        report: errorReport(
+          file.name,
+          file.size,
+          "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+        ),
+        outputBytes: null,
+        outputName: "",
+      };
+    }
     const bytes = await file.arrayBuffer();
     const size = bytes.byteLength;
     const id = this.nextId++;
@@ -254,6 +284,9 @@ export class EngineClient {
   }
 
   async auditAiText(text: string): Promise<AiAuditReport> {
+    if (new TextEncoder().encode(text).byteLength > MAX_AI_TEXT_BYTES) {
+      return errorAiAuditReport("Pasted text exceeds the 2 MB AI audit safety limit.");
+    }
     const id = this.nextId++;
     const req: WorkerRequest = { id, kind: "audit_ai", text };
     const res = await this.send(req, [], "pasted-text.txt", text.length);
@@ -264,6 +297,10 @@ export class EngineClient {
   }
 
   async cleanAiText(text: string, options?: Partial<AiCleanOptions>): Promise<AiCleanOutcome> {
+    if (new TextEncoder().encode(text).byteLength > MAX_AI_TEXT_BYTES) {
+      const err = errorAiAuditReport("Pasted text exceeds the 2 MB AI clean safety limit.");
+      return { cleaned_text: text, before: err, after: err, changes: [], diff: [] };
+    }
     const id = this.nextId++;
     const fullOptions: AiCleanOptions = {
       ...DEFAULT_AI_CLEAN_OPTIONS,

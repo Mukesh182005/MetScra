@@ -8,10 +8,12 @@ import init, {
   inspect_with_options,
   version,
 } from "../wasm/metscar_wasm.js";
+import { MAX_FILE_BYTES } from "../lib/status";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 import { toTransferableArrayBuffer } from "./transfer";
 
 const ready = init();
+const MAX_AI_TEXT_BYTES = 2 * 1024 * 1024;
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
@@ -25,6 +27,14 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.kind === "inspect") {
+      if (msg.bytes.byteLength > MAX_FILE_BYTES) {
+        scope.postMessage({
+          id: msg.id,
+          ok: false,
+          error: "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+        } satisfies WorkerResponse);
+        return;
+      }
       const reportJson = inspect_with_options(new Uint8Array(msg.bytes), msg.fileName, msg.optionsJson);
       const reply: WorkerResponse = {
         id: msg.id,
@@ -38,6 +48,14 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.kind === "clean") {
+      if (msg.bytes.byteLength > MAX_FILE_BYTES) {
+        scope.postMessage({
+          id: msg.id,
+          ok: false,
+          error: "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+        } satisfies WorkerResponse);
+        return;
+      }
       const res = clean(new Uint8Array(msg.bytes), msg.fileName, msg.optionsJson);
       let reportJson = "";
       let outputName = "";
@@ -72,6 +90,14 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.kind === "edit") {
+      if (msg.bytes.byteLength > MAX_FILE_BYTES) {
+        scope.postMessage({
+          id: msg.id,
+          ok: false,
+          error: "The file is larger than 50 MB. MetScar accepts files up to 50 MB.",
+        } satisfies WorkerResponse);
+        return;
+      }
       const res = edit(new Uint8Array(msg.bytes), msg.fileName, msg.patchJson);
       let reportJson = "";
       let outputName = "";
@@ -104,6 +130,14 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.kind === "audit_ai") {
+      if (new TextEncoder().encode(msg.text).byteLength > MAX_AI_TEXT_BYTES) {
+        scope.postMessage({
+          id: msg.id,
+          ok: false,
+          error: "Pasted text exceeds the 2 MB AI audit safety limit.",
+        } satisfies WorkerResponse);
+        return;
+      }
       const reportJson = audit_ai_text(msg.text);
       scope.postMessage({
         id: msg.id,
@@ -116,6 +150,14 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.kind === "clean_ai") {
+      if (new TextEncoder().encode(msg.text).byteLength > MAX_AI_TEXT_BYTES) {
+        scope.postMessage({
+          id: msg.id,
+          ok: false,
+          error: "Pasted text exceeds the 2 MB AI clean safety limit.",
+        } satisfies WorkerResponse);
+        return;
+      }
       const outcomeJson = clean_ai_text(msg.text, msg.optionsJson);
       scope.postMessage({
         id: msg.id,

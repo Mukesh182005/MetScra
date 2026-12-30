@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "ts-export")]
 use ts_rs::TS;
 
+use crate::limits::MAX_AI_TEXT_BYTES;
 use crate::model::Risk;
 use crate::risk::sanitize_value;
 
@@ -733,6 +734,25 @@ pub fn audit_text(input: &str) -> AiAuditReport {
 }
 
 fn audit_text_inner(input: &str, include_sentences: bool) -> AiAuditReport {
+    if input.len() > MAX_AI_TEXT_BYTES {
+        return AiAuditReport {
+            ai_score: 0,
+            humanizer_score: 0,
+            flagged_word_pct: 0,
+            flagged_sentence_pct: 0,
+            level: AiSignalLevel::Low,
+            verdict: "Input text exceeds safety size limit.".to_owned(),
+            metrics: empty_metrics(),
+            category_counts: BTreeMap::new(),
+            sentences: Vec::new(),
+            findings: Vec::new(),
+            warnings: Vec::new(),
+            errors: vec![format!(
+                "Pasted text exceeds the {} MB AI audit safety limit.",
+                MAX_AI_TEXT_BYTES / 1_048_576
+            )],
+        };
+    }
     if input.trim().is_empty() {
         return AiAuditReport {
             ai_score: 0,

@@ -16,6 +16,7 @@ import type { MetadataEditPatch } from "../generated/MetadataEditPatch";
 import type { Report } from "../generated/Report";
 import type { CleanOutcome } from "../lib/editorial";
 import { allowsDownload, fileTypeLabel, formatBytes, mimeForType, statusLabel } from "../lib/status";
+import { sanitizeDownloadFileName } from "../lib/urlSafety";
 import { Label, SkeletonPanel } from "./EditorialUI";
 import { FindingsList } from "./FileWorkbench";
 
@@ -256,7 +257,7 @@ export function MetadataEditorPanel({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = cleanOutcome.outputName;
+    a.download = sanitizeDownloadFileName(cleanOutcome.outputName, "file.edited");
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2_000);
   };

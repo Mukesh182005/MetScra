@@ -15,7 +15,7 @@ use lofty::tag::{ItemKey, ItemValue, Tag, TagExt, TagType};
 
 use crate::details::base_details;
 use crate::formats::{jpeg, png, xmp};
-use crate::limits::MAX_STRUCTURE_NODES;
+use crate::limits::{MAX_AUDIO_CHUNKS, MAX_STRUCTURE_NODES};
 use crate::model::{
     ContentSection, DetailItem, FileDetails, FileType, Finding, MetadataEditPatch, Risk,
     StructureAction, StructureNode,
@@ -433,8 +433,15 @@ fn inspect_wav_chunks(
     let riff_declared = read_u32_le(bytes, 4).unwrap_or(0) as usize;
     let riff_end = riff_declared.saturating_add(8).min(bytes.len());
     let mut pos = 12_usize;
+    let mut chunk_count = 0_usize;
 
     while pos + 8 <= riff_end {
+        chunk_count += 1;
+        if chunk_count > MAX_AUDIO_CHUNKS {
+            return Err(format!(
+                "WAV container exceeds {MAX_AUDIO_CHUNKS} chunk safety limit."
+            ));
+        }
         let Some(&id) = bytes.get(pos..pos + 4).and_then(|s| s.as_array::<4>()) else {
             break;
         };
@@ -573,10 +580,17 @@ fn strip_wav_metadata_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
     let mut body = Vec::with_capacity(bytes.len());
     let mut pos = 12_usize;
+    let mut chunk_count = 0_usize;
     let mut saw_fmt = false;
     let mut saw_data = false;
 
     while pos + 8 <= riff_end {
+        chunk_count += 1;
+        if chunk_count > MAX_AUDIO_CHUNKS {
+            return Err(format!(
+                "WAV container exceeds {MAX_AUDIO_CHUNKS} chunk safety limit."
+            ));
+        }
         let Some(&id) = bytes.get(pos..pos + 4).and_then(|s| s.as_array::<4>()) else {
             break;
         };
@@ -709,7 +723,14 @@ fn strip_flac_picture_blocks(bytes: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut blocks: Vec<(u8, &[u8])> = Vec::new();
     let mut pos = 4_usize;
+    let mut block_count = 0_usize;
     loop {
+        block_count += 1;
+        if block_count > MAX_AUDIO_CHUNKS {
+            return Err(format!(
+                "FLAC stream exceeds {MAX_AUDIO_CHUNKS} metadata block safety limit."
+            ));
+        }
         let Some(&hdr) = bytes.get(pos) else {
             return Err("Truncated FLAC metadata header.".into());
         };

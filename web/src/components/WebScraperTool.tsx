@@ -1,5 +1,6 @@
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import type { WebResult } from "../lib/editorial";
+import { redactUrlForDisplay } from "../lib/urlSafety";
 import { Cross, Label, ProgressButton, SkeletonPanel } from "./EditorialUI";
 
 export type WebScraperProps = {
@@ -151,7 +152,7 @@ export function WebScraperTool({
                         {ogGet("og:site_name") || domain}
                       </span>
                       <span className="block truncate text-[12px] leading-tight text-[#4d5156]">
-                        {w.canonical || w.url || `https://${domain}`}
+                        {redactUrlForDisplay(w.canonical || w.url) || `https://${domain}`}
                       </span>
                     </span>
                   </div>

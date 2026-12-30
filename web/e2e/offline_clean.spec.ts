@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
 function makePlantedPng(authorValue = "TEST_AUTHOR"): Buffer {
@@ -852,5 +853,161 @@ test("Signatures search supports fast typing, deleting, broad/narrow queries, hi
   await page.keyboard.press("Escape");
   await expect(search).toHaveValue("");
   await expect(page.locator("table tbody tr")).toHaveCount(18);
+  expect(consoleErrors).toEqual([]);
+});
+
+function parseCloudflareHeaders(raw: string): Array<{ pattern: string; headers: Record<string, string> }> {
+  const blocks: Array<{ pattern: string; headers: Record<string, string> }> = [];
+  let current: { pattern: string; headers: Record<string, string> } | null = null;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (!line.startsWith(" ") && !line.startsWith("\t")) {
+      current = { pattern: trimmed, headers: {} };
+      blocks.push(current);
+    } else if (current) {
+      const idx = trimmed.indexOf(":");
+      if (idx > 0) {
+        const key = trimmed.slice(0, idx).trim();
+        const val = trimmed.slice(idx + 1).trim();
+        current.headers[key] = val;
+      }
+    }
+  }
+  return blocks;
+}
+
+function matchHeadersForPath(
+  blocks: Array<{ pattern: string; headers: Record<string, string> }>,
+  pathname: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const b of blocks) {
+    const matches =
+      b.pattern === "/*" ||
+      b.pattern === pathname ||
+      (b.pattern.endsWith("/*") && pathname.startsWith(b.pattern.slice(0, -1)));
+    if (matches) Object.assign(out, b.headers);
+  }
+  return out;
+}
+
+test("enforces _headers CSP & security headers across all routes with zero violations, blocks SSRF URLs, and escapes hostile metadata", async ({
+  page,
+}) => {
+  const headersRaw = readFileSync(resolve("public/_headers"), "utf8");
+  const blocks = parseCloudflareHeaders(headersRaw);
+  const rootHeaders = matchHeadersForPath(blocks, "/");
+  const assetHeaders = matchHeadersForPath(blocks, "/assets/test.js");
+
+  expect(rootHeaders["Content-Security-Policy"]).toContain("wasm-unsafe-eval");
+  expect(rootHeaders["Content-Security-Policy"]).toContain("object-src 'none'");
+  expect(rootHeaders["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
+  expect(rootHeaders["Content-Security-Policy"]).not.toContain("'unsafe-eval'");
+  expect(rootHeaders["X-Content-Type-Options"]).toBe("nosniff");
+  expect(rootHeaders["X-Frame-Options"]).toBe("DENY");
+  expect(rootHeaders["Referrer-Policy"]).toBe("no-referrer");
+  expect(rootHeaders["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+  expect(rootHeaders["Cache-Control"]).toContain("no-cache");
+  expect(assetHeaders["Cache-Control"]).toContain("immutable");
+
+  const cspViolations: string[] = [];
+  const consoleErrors: string[] = [];
+  await page.addInitScript(() => {
+    (window as unknown as { __cspViolations: string[]; __xssTriggered?: boolean }).__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (ev) => {
+      (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+        `${ev.violatedDirective} -> ${ev.blockedURI}`,
+      );
+    });
+  });
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.route("http://127.0.0.1:4173/**", async (route) => {
+    const reqUrl = new URL(route.request().url());
+    const resp = await route.fetch();
+    const extra = matchHeadersForPath(blocks, reqUrl.pathname);
+    await route.fulfill({
+      response: resp,
+      headers: { ...resp.headers(), ...extra },
+    });
+  });
+
+  // 1. Home + Day/Night wavy ripple under strict CSP
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
+  await page.locator(".theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await page.locator(".theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+
+  // 2. Inspect: hostile XSS metadata & hostile filename render safely + blob preview loads under CSP
+  await page.locator("header").getByRole("button", { name: /^Inspect$/i }).click();
+  await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+  const xssPayload = `<img src=x onerror="window.__xssTriggered=true"><script>window.__xssTriggered=true</script>`;
+  await page.getByTestId("file-input").setInputFiles({
+    name: "CON.png",
+    mimeType: "image/png",
+    buffer: makePlantedPng(xssPayload),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await expect(page.locator(".findings-list")).toContainText("<script>");
+  await expect(page.locator('img[alt^="Preview of"]')).toBeVisible();
+  const xssFired = await page.evaluate(() => Boolean((window as unknown as { __xssTriggered?: boolean }).__xssTriggered));
+  expect(xssFired).toBe(false);
+
+  // 3. Cleaner: clean & verify sanitized download filename (_CON.clean.png, never reserved CON.clean.png)
+  await page.locator("header").getByRole("button", { name: /^Cleaner$/i }).click();
+  await expect(page.getByRole("heading", { name: /Clean & verify/i })).toBeVisible();
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("download-btn").click();
+  const dl = await downloadPromise;
+  expect(dl.suggestedFilename()).toBe("_CON.clean.png");
+
+  // 4. Scraper: blocked private/metadata & credential URLs + sample flow under CSP
+  await page.locator("header").getByRole("button", { name: /^Scraper$/i }).click();
+  await expect(page.getByRole("heading", { name: /Audit page markup/i })).toBeVisible();
+  await page.locator("#metscar-url").fill("https://admin:supersecret@169.254.169.254/latest/meta-data/?token=leak");
+  await page.getByRole("button", { name: /^Inspect markup$/i }).click();
+  const alertBox = page.getByRole("alert");
+  await expect(alertBox).toContainText("Blocked:");
+  const alertText = await alertBox.textContent();
+  expect(alertText).not.toContain("supersecret");
+  expect(alertText).not.toContain("token=leak");
+  await page.getByRole("button", { name: /^Load sample page$/i }).click();
+  await expect(page.getByText(/How this page/i)).toBeVisible();
+
+  // 5. Tools AI audit under CSP
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+  await page.getByRole("tab", { name: /Text & AI/i }).click();
+  await page.getByTestId("ai-text-input").fill(
+    "In today's rapidly evolving landscape, it is important to note that we must delve into robust solutions.",
+  );
+  await page.getByTestId("ai-audit-btn").click();
+  await expect(page.getByTestId("ai-overall-score")).toBeVisible();
+
+  // 6. API, Engine & CLI, and Guides & Docs (including Signatures) under CSP
+  await page.locator("header").getByRole("button", { name: /^API$/i }).click();
+  await expect(page.getByRole("heading", { name: /Project APIs/i })).toBeVisible();
+
+  await page.locator("header").getByRole("button", { name: /^Engine & CLI$/i }).click();
+  await expect(page.getByRole("heading", { name: /The Engine, & native CLI/i })).toBeVisible();
+
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+  await page.getByRole("tab", { name: /^Signatures$/i }).click();
+  await expect(page.getByRole("searchbox", { name: /Search signatures/i })).toBeVisible();
+
+  const recorded = await page.evaluate(
+    () => (window as unknown as { __cspViolations: string[] }).__cspViolations,
+  );
+  cspViolations.push(...recorded);
+  expect(cspViolations).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

@@ -845,18 +845,17 @@ function AppShell({
   const runScrape = useCallback(
     async (sourceHtml: string, sourceUrl: string) => {
       const trimmedUrl = sourceUrl.trim();
+      const { MAX_SCRAPER_HTML_BYTES, validatePublicHttpUrl } = await import("./lib/urlSafety");
+      let validatedUrl = "";
       if (trimmedUrl) {
-        const blockedLocal =
-          /^(?:file|javascript|data):/i.test(trimmedUrl) ||
-          /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/|$)/i.test(
-            trimmedUrl,
-          );
-        if (blockedLocal) {
+        const check = validatePublicHttpUrl(trimmedUrl);
+        if (!check.ok) {
           setWebNotice(
-            "Blocked: MetScar rejects local, loopback, and private-network URLs (such as http://localhost) and never fetches any URL over the network.",
+            `${check.reason} MetScar never fetches URLs over the network — paste safe HTML source locally instead.`,
           );
           return false;
         }
+        validatedUrl = check.normalized;
       }
       if (!sourceHtml.trim()) {
         setWebNotice(
@@ -866,16 +865,20 @@ function AppShell({
         );
         return false;
       }
+      if (new TextEncoder().encode(sourceHtml).byteLength > MAX_SCRAPER_HTML_BYTES) {
+        setWebNotice("Blocked: pasted HTML exceeds the 2 MB local markup inspection limit.");
+        return false;
+      }
       setWebNotice("");
       setBusy("Parsing HTML markup locally…");
       try {
         const { parseHtml } = await import("./lib/htmlScraper");
-        const web = parseHtml(sourceHtml, sourceUrl.trim());
+        const web = parseHtml(sourceHtml, validatedUrl);
         const warnings = web.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.note}`);
         registerScan({
           localId: makeLocalId(),
           kind: "web",
-          title: web.title || sourceUrl.trim() || "Untitled page",
+          title: web.title || validatedUrl || "Untitled page",
           subtitle: `Metadata completeness ${web.score}% · ${web.og.length} OG · ${web.jsonLdCount} JSON-LD`,
           at: nowLabel(),
           web,

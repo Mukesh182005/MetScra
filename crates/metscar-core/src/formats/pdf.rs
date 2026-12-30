@@ -21,7 +21,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::details::{base_details, truncate_preview};
 use crate::formats::{jpeg, xmp};
-use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
+use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_PDF_OBJECTS, MAX_PDF_PAGES, MAX_STRUCTURE_NODES};
 use crate::model::{
     ContentSection, DetailItem, FileDetails, Finding, MetadataEditPatch, PdfSanitizeOptions, Risk,
     StructureAction, StructureNode,
@@ -542,10 +542,24 @@ fn load_and_guard(bytes: &[u8]) -> Result<Document, String> {
     let doc =
         Document::load_mem(bytes).map_err(|e| format!("Could not parse PDF document: {e}"))?;
 
+    if doc.objects.len() > MAX_PDF_OBJECTS {
+        return Err(format!(
+            "PDF contains {} objects (exceeds {MAX_PDF_OBJECTS} object safety limit).",
+            doc.objects.len()
+        ));
+    }
+
     if doc.is_encrypted() || doc.trailer.has(b"Encrypt") {
         return Err(
             "Encrypted PDF files are refused. Remove password protection before cleaning.".into(),
         );
+    }
+
+    let page_count = doc.get_pages().len();
+    if page_count > MAX_PDF_PAGES {
+        return Err(format!(
+            "PDF contains {page_count} pages (exceeds {MAX_PDF_PAGES} page safety limit)."
+        ));
     }
 
     if has_digital_signature(&doc) {
