@@ -68,8 +68,8 @@ Native test wrapper (dev only)
 ### Build & Run Locally
 
 ```bash
-# 1. Generate shared TypeScript types & run Rust unit + fuzz tests
-cargo test --workspace
+# 1. Generate shared TypeScript types (ts-export feature) & run Rust unit + fuzz tests
+cargo test --workspace --all-features
 
 # 2. Build the WebAssembly package into web/src/wasm/
 cd web
@@ -88,8 +88,9 @@ npm run preview
 
 ```bash
 # Rust lints (forbids unsafe, unwrap, expect, panic, unchecked indexing) & tests
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
+cargo test --workspace --all-features
 
 # Web unit/Wasm tests + offline Chrome E2E tests (assert zero network requests)
 cd web

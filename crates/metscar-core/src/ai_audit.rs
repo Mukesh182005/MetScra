@@ -10,15 +10,16 @@ use std::sync::OnceLock;
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "ts-export")]
 use ts_rs::TS;
 
 use crate::model::Risk;
 use crate::risk::sanitize_value;
 
 /// Overall heuristic signal density level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum AiSignalLevel {
     Low,
     Moderate,
@@ -26,8 +27,8 @@ pub enum AiSignalLevel {
 }
 
 /// One detected AI-writing, humanizer, formatting, or hidden-Unicode signal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiFinding {
     pub id: String,
     pub category: String,
@@ -43,8 +44,8 @@ pub struct AiFinding {
 }
 
 /// Sentence-level audit entry powering interactive highlighted sentence maps & per-sentence rewrites.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiSentenceAudit {
     pub index: u32,
     pub text: String,
@@ -56,8 +57,8 @@ pub struct AiSentenceAudit {
 }
 
 /// Word-level before/after diff segment (rendered strictly as text nodes in UI).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiDiffSegment {
     /// `"keep"` | `"removed"` | `"added"`
     pub kind: String,
@@ -65,8 +66,8 @@ pub struct AiDiffSegment {
 }
 
 /// Quantitative style & cadence telemetry computed locally from the prose.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiStyleMetrics {
     pub word_count: u32,
     pub sentence_count: u32,
@@ -85,8 +86,8 @@ pub struct AiStyleMetrics {
 }
 
 /// Complete offline AI-pattern audit report.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiAuditReport {
     pub ai_score: u32,
     pub humanizer_score: u32,
@@ -107,9 +108,9 @@ fn default_true() -> bool {
 }
 
 /// Options controlling deterministic offline AI-pattern cleaning.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiCleanOptions {
     #[serde(default = "default_true")]
     pub remove_unicode: bool,
@@ -139,8 +140,8 @@ impl Default for AiCleanOptions {
 }
 
 /// Summary of one deterministic replacement group applied during cleaning.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiCleanChange {
     pub category: String,
     pub before: String,
@@ -149,8 +150,8 @@ pub struct AiCleanChange {
 }
 
 /// Result of cleaning text + mandatory second-pass re-audit + word-level diff.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct AiCleanOutcome {
     pub cleaned_text: String,
     pub before: AiAuditReport,

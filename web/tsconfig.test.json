@@ -15,6 +15,7 @@
   "include": [
     "src/**/*.test.ts",
     "src/lib/**/*.ts",
+    "src/worker/transfer.ts",
     "src/generated/**/*.ts",
     "src/wasm/**/*.d.ts",
     "e2e/**/*.ts",

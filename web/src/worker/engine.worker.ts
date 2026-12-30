@@ -9,6 +9,7 @@ import init, {
   version,
 } from "../wasm/metscar_wasm.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
+import { toTransferableArrayBuffer } from "./transfer";
 
 const ready = init();
 
@@ -44,12 +45,11 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       try {
         reportJson = res.report_json;
         outputName = res.output_name;
-        const out = res.output;
+        const out = res.take_output();
         if (out) {
-          // Copy out of Wasm linear memory before freeing the CleanResult handle.
-          const copy = new Uint8Array(out.byteLength);
-          copy.set(out);
-          outBuffer = copy.buffer;
+          // Transfer the standalone ArrayBuffer produced by wasm-bindgen directly
+          // when it owns the full buffer; otherwise safely slice-copy before free().
+          outBuffer = toTransferableArrayBuffer(out);
         }
       } finally {
         res.free();
@@ -79,11 +79,9 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       try {
         reportJson = res.report_json;
         outputName = res.output_name;
-        const out = res.output;
+        const out = res.take_output();
         if (out) {
-          const copy = new Uint8Array(out.byteLength);
-          copy.set(out);
-          outBuffer = copy.buffer;
+          outBuffer = toTransferableArrayBuffer(out);
         }
       } finally {
         res.free();

@@ -1,18 +1,20 @@
 //! Data shapes shared by the engine, the CLI and the web app.
 //!
-//! Everything here is serialised to JSON with serde. `ts-rs` generates the
-//! matching TypeScript types into `web/src/generated/` when `cargo test` runs,
+//! Everything here is serialised to JSON with serde. When the optional
+//! `ts-export` feature is enabled (`cargo test --workspace --all-features`),
+//! `ts-rs` generates the matching TypeScript types into `web/src/generated/`,
 //! so the Rust and TypeScript definitions cannot drift apart.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "ts-export")]
 use ts_rs::TS;
 
 /// How much a finding could reveal about the person who made the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum Risk {
     High,
     Medium,
@@ -20,9 +22,9 @@ pub enum Risk {
 }
 
 /// Result of a clean + re-scan. Inspection alone has no status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum Status {
     Pass,
     PassWithWarnings,
@@ -38,9 +40,9 @@ impl Status {
 }
 
 /// File type detected from the file's bytes (never from its name).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum FileType {
     Jpeg,
     Png,
@@ -97,8 +99,8 @@ impl FileType {
 }
 
 /// One discovered fact inside a file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct Finding {
     /// Stable id, used by the user to approve removals (e.g. text findings).
     pub id: String,
@@ -112,17 +114,17 @@ pub struct Finding {
 }
 
 /// One label/value fact in the File X-Ray overview or contents section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct DetailItem {
     pub label: String,
     pub value: String,
 }
 
 /// What MetScar does (or did) with a structural part of the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum StructureAction {
     Kept,
     Removed,
@@ -133,30 +135,30 @@ pub enum StructureAction {
 }
 
 /// One structural entry in a file (JPEG segment, PNG chunk, PDF object/section, DOCX ZIP entry).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct StructureNode {
     pub kind: String,
     pub name: String,
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub offset: Option<u64>,
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub size: u64,
     pub detail: String,
     pub action: StructureAction,
 }
 
 /// A named group of content details (e.g., PDF Pages, Embedded Fonts, DOCX Stats).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct ContentSection {
     pub title: String,
     pub items: Vec<DetailItem>,
 }
 
 /// Full X-Ray details of a file: identity, summary, contents, structure map, and safe text preview.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct FileDetails {
     pub sha256: String,
     pub magic_hex: String,
@@ -168,12 +170,12 @@ pub struct FileDetails {
 }
 
 /// Everything MetScar knows about one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct Report {
     pub file_name: String,
     pub file_type: FileType,
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub size: u64,
     pub before: Vec<Finding>,
     pub after: Vec<Finding>,
@@ -205,9 +207,9 @@ impl Report {
 }
 
 /// Targeted cleaning mode used by `02 Cleaner` and `04 Tools` sub-options.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub enum CleanMode {
     #[default]
     AllMetadata,
@@ -217,9 +219,9 @@ pub enum CleanMode {
 }
 
 /// Granular deep-sanitization options for `04 Tools -> PDF -> Sanitize PDF`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct PdfSanitizeOptions {
     pub strip_metadata: bool,
     pub strip_javascript: bool,
@@ -247,9 +249,9 @@ impl Default for PdfSanitizeOptions {
 }
 
 /// Choices the user makes before cleaning or sanitizing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct CleanOptions {
     /// Ids of findings the user ticked (used by the text handler).
     pub approved_ids: Vec<String>,
@@ -263,9 +265,9 @@ pub struct CleanOptions {
 
 /// Explicit user-requested metadata edit payload (`name.edited.<ext>`).
 /// Strictly separated from Cleaners/Removers so the Cleaner zero-addition guarantee stays intact.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[ts(export)]
+#[cfg_attr(feature = "ts-export", derive(TS), ts(export))]
 pub struct MetadataEditPatch {
     /// When true, remove all unedited removable tags before writing the user's fields.
     pub strip_other_tags: bool,

@@ -63,10 +63,21 @@ impl CleanResult {
         self.report_json.clone()
     }
 
-    /// Cleaned bytes, or `undefined` when download is not allowed.
-    #[wasm_bindgen(getter)]
-    pub fn output(&self) -> Option<Vec<u8>> {
-        self.output.clone()
+    /// Take ownership of the cleaned bytes, moving the `Vec<u8>` out of `CleanResult`
+    /// without an extra Rust-side clone.
+    ///
+    /// Returns `None` (`undefined` in JS) when download is not allowed, or if
+    /// `take_output()` has already been called on this handle (subsequent calls
+    /// never panic and always return `None`).
+    ///
+    /// `report_json` and `output_name` remain readable both before and after
+    /// calling `take_output()`. Across the `wasm-bindgen` boundary, returning
+    /// `Option<Vec<u8>>` still copies bytes once from WASM linear memory into a
+    /// standalone JS `Uint8Array`; this eliminates the Rust `Vec::clone()` and
+    /// pairs with the Web Worker transfer check to avoid a second JS copy.
+    #[wasm_bindgen]
+    pub fn take_output(&mut self) -> Option<Vec<u8>> {
+        self.output.take()
     }
 
     #[wasm_bindgen(getter)]
@@ -191,4 +202,80 @@ fn to_json(report: &Report) -> String {
             e.to_string().replace(['"', '\\'], "'")
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_wav_with_author() -> Vec<u8> {
+        let mut body = Vec::new();
+        // fmt chunk (16 bytes PCM mono 8 kHz 16-bit)
+        body.extend_from_slice(b"fmt ");
+        body.extend_from_slice(&16_u32.to_le_bytes());
+        body.extend_from_slice(&1_u16.to_le_bytes());
+        body.extend_from_slice(&1_u16.to_le_bytes());
+        body.extend_from_slice(&8000_u32.to_le_bytes());
+        body.extend_from_slice(&16000_u32.to_le_bytes());
+        body.extend_from_slice(&2_u16.to_le_bytes());
+        body.extend_from_slice(&16_u16.to_le_bytes());
+        // iXML metadata chunk
+        let ixml = b"<BWFXML><PROJECT>TEST_AUTHOR</PROJECT></BWFXML>";
+        body.extend_from_slice(b"iXML");
+        body.extend_from_slice(&(ixml.len() as u32).to_le_bytes());
+        body.extend_from_slice(ixml);
+        if ixml.len() % 2 == 1 {
+            body.push(0);
+        }
+        // data chunk
+        let pcm = [1_u8, 2, 3, 4, 5, 6, 7, 8];
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        body.extend_from_slice(&pcm);
+
+        let mut wav = Vec::with_capacity(12 + body.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&((4 + body.len()) as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(&body);
+        wav
+    }
+
+    #[test]
+    fn take_output_moves_once_and_preserves_report_regardless_of_read_order() {
+        let wav = minimal_wav_with_author();
+
+        // Order A: read take_output() BEFORE report_json() and output_name()
+        let mut res_a = clean(&wav, "take.wav", "");
+        let bytes_a = res_a.take_output();
+        assert!(bytes_a.is_some());
+        // Second call must never panic and must return None.
+        assert!(res_a.take_output().is_none());
+        let report_a = res_a.report_json();
+        let name_a = res_a.output_name();
+        assert!(report_a.contains("\"status\":\"PASS\""));
+        assert_eq!(name_a, "take.clean.wav");
+
+        // Order B: read report_json() and output_name() BEFORE take_output()
+        let mut res_b = clean(&wav, "take.wav", "");
+        let report_b = res_b.report_json();
+        let name_b = res_b.output_name();
+        let bytes_b = res_b.take_output();
+        assert!(res_b.take_output().is_none());
+        assert_eq!(report_a, report_b);
+        assert_eq!(name_a, name_b);
+        assert_eq!(bytes_a, bytes_b);
+    }
+
+    #[test]
+    fn take_output_returns_none_on_error_and_edit_refusal() {
+        let mut broken = clean(b"\x89PNG\r\n\x1a\n", "broken.png", "");
+        assert!(broken.report_json().contains("\"status\":\"ERROR\""));
+        assert!(broken.take_output().is_none());
+        assert!(broken.take_output().is_none());
+
+        let mut refused_edit = edit(b"plain text", "note.txt", "{}");
+        assert!(refused_edit.report_json().contains("\"status\":\"ERROR\""));
+        assert!(refused_edit.take_output().is_none());
+    }
 }
