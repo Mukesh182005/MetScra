@@ -36,15 +36,23 @@ pub fn inspect(bytes: &[u8], file_name: &str) -> Report {
     inspect_with_options(bytes, file_name, &CleanOptions::default())
 }
 
+/// Populate `details_before` lazily on error/unsupported fallback paths so
+/// valid files only compute the full-file SHA-256 once inside their format inspector.
+fn ensure_details_before(report: &mut Report, bytes: &[u8]) {
+    if report.details_before.is_none() {
+        report.details_before = Some(details::base_details(bytes));
+    }
+}
+
 /// Inspect a file with explicit options (e.g. `remove_joiners` for plain text).
 pub fn inspect_with_options(bytes: &[u8], file_name: &str, options: &CleanOptions) -> Report {
     let mut report = Report::new(file_name, bytes.len() as u64);
-    report.details_before = Some(details::base_details(bytes));
     let detection = match detect::detect(bytes, file_name) {
         Ok(d) => d,
         Err(e) => {
             report.errors.push(e.to_string());
             report.status = Some(Status::Error);
+            ensure_details_before(&mut report, bytes);
             return report;
         }
     };
@@ -147,18 +155,19 @@ pub fn inspect_with_options(bytes: &[u8], file_name: &str, options: &CleanOption
             report.status = Some(Status::Error);
         }
     }
+    ensure_details_before(&mut report, bytes);
     report
 }
 
 /// Make a cleaned copy, re-scan it, check that nothing new was added, and decide the status.
 pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutcome {
     let mut report = Report::new(file_name, bytes.len() as u64);
-    report.details_before = Some(details::base_details(bytes));
     let detection = match detect::detect(bytes, file_name) {
         Ok(d) => d,
         Err(e) => {
             report.errors.push(e.to_string());
             report.status = Some(Status::Error);
+            ensure_details_before(&mut report, bytes);
             return CleanOutcome {
                 report,
                 output: None,
@@ -168,7 +177,7 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
     report.file_type = detection.file_type;
     report.warnings.extend(detection.warnings);
 
-    match detection.file_type {
+    let mut outcome = match detection.file_type {
         FileType::Jpeg => clean_image(
             bytes,
             report,
@@ -200,7 +209,9 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
                 output: None,
             }
         }
-    }
+    };
+    ensure_details_before(&mut outcome.report, bytes);
+    outcome
 }
 
 fn clean_image<FInspect, FClean>(
@@ -568,12 +579,12 @@ fn clean_pdf(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanO
 /// Never touches the input bytes and stays strictly separated from `clean()`.
 pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOutcome {
     let mut report = Report::new(file_name, bytes.len() as u64);
-    report.details_before = Some(details::base_details(bytes));
     let detection = match detect::detect(bytes, file_name) {
         Ok(d) => d,
         Err(e) => {
             report.errors.push(e.to_string());
             report.status = Some(Status::Error);
+            ensure_details_before(&mut report, bytes);
             return CleanOutcome {
                 report,
                 output: None,
@@ -583,7 +594,7 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
     report.file_type = detection.file_type;
     report.warnings.extend(detection.warnings);
 
-    match detection.file_type {
+    let mut outcome = match detection.file_type {
         FileType::Jpeg => edit_image(
             bytes,
             report,
@@ -628,7 +639,9 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
                 output: None,
             }
         }
-    }
+    };
+    ensure_details_before(&mut outcome.report, bytes);
+    outcome
 }
 
 fn edit_image<FInspect, FEdit>(
@@ -1244,5 +1257,94 @@ mod tests {
         let json = serde_json::to_string(&r).unwrap_or_default();
         assert!(json.contains("\"status\":\"ERROR\""));
         assert!(json.contains("\"file_type\":\"unknown\""));
+    }
+
+    #[test]
+    fn preserves_details_before_and_after_across_success_error_and_clean_paths() {
+        // 1. Success inspect path: details_before populated once with exact SHA-256 & magic hex.
+        let txt = b"Contact: audit.user@example.org\nPlain line.\n";
+        let expected_in_sha = details::sha256_hex(txt);
+        let ins = inspect(txt, "notes.txt");
+        assert_eq!(ins.file_type, FileType::Text);
+        assert!(ins.errors.is_empty());
+        assert_eq!(
+            ins.details_before.as_ref().map(|d| d.sha256.as_str()),
+            Some(expected_in_sha.as_str())
+        );
+        assert_eq!(ins.details_after, None);
+
+        // 2. Unsupported binary error fallback: details_before still populated with exact hash & magic hex.
+        let bin = &[0x00, 0x01, 0x02, 0x03];
+        let expected_bin_sha = details::sha256_hex(bin);
+        let bad_ins = inspect(bin, "mystery.bin");
+        assert_eq!(bad_ins.status, Some(Status::Error));
+        assert_eq!(
+            bad_ins.details_before.as_ref().map(|d| d.sha256.as_str()),
+            Some(expected_bin_sha.as_str())
+        );
+        assert_eq!(
+            bad_ins
+                .details_before
+                .as_ref()
+                .map(|d| d.magic_hex.as_str()),
+            Some("00 01 02 03")
+        );
+
+        // 3. Corrupt/truncated JPEG error fallback on both inspect and clean: details_before intact.
+        let bad_jpg = &[0xFF, 0xD8, 0xFF, 0xE0];
+        let expected_jpg_sha = details::sha256_hex(bad_jpg);
+        let bad_jpg_ins = inspect(bad_jpg, "broken.jpg");
+        assert_eq!(bad_jpg_ins.file_type, FileType::Jpeg);
+        assert_eq!(bad_jpg_ins.status, Some(Status::Error));
+        assert_eq!(
+            bad_jpg_ins
+                .details_before
+                .as_ref()
+                .map(|d| d.sha256.as_str()),
+            Some(expected_jpg_sha.as_str())
+        );
+        let bad_jpg_cln = clean(bad_jpg, "broken.jpg", &CleanOptions::default());
+        assert_eq!(bad_jpg_cln.report.status, Some(Status::Error));
+        assert!(bad_jpg_cln.output.is_none());
+        assert_eq!(
+            bad_jpg_cln
+                .report
+                .details_before
+                .as_ref()
+                .map(|d| d.sha256.as_str()),
+            Some(expected_jpg_sha.as_str())
+        );
+        assert_eq!(bad_jpg_cln.report.details_after, None);
+
+        // 4. Clean before/after path: details_before matches input bytes, details_after matches output bytes.
+        let approved_ids: Vec<String> = ins
+            .before
+            .iter()
+            .filter(|f| f.removable)
+            .map(|f| f.id.clone())
+            .collect();
+        let cln = clean(
+            txt,
+            "notes.txt",
+            &CleanOptions {
+                approved_ids,
+                ..CleanOptions::default()
+            },
+        );
+        assert_eq!(cln.report.status, Some(Status::Pass));
+        assert_eq!(
+            cln.report
+                .details_before
+                .as_ref()
+                .map(|d| d.sha256.as_str()),
+            Some(expected_in_sha.as_str())
+        );
+        let out_bytes = cln.output.as_deref().unwrap_or(&[]);
+        let expected_out_sha = details::sha256_hex(out_bytes);
+        assert_ne!(expected_out_sha, expected_in_sha);
+        assert_eq!(
+            cln.report.details_after.as_ref().map(|d| d.sha256.as_str()),
+            Some(expected_out_sha.as_str())
+        );
     }
 }

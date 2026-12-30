@@ -6,6 +6,7 @@
 //! never claiming cryptographic proof of authorship.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::OnceLock;
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -587,6 +588,135 @@ const CHATBOT_ARTIFACTS: &[&str] = &[
     r"(?im)^\s*(?:in conclusion|to sum up|in summary|all in all),\s*",
 ];
 
+/// Static compiled regex set cached once via `OnceLock` (zero user-derived patterns).
+struct CompiledAiRegexes {
+    chatbot: Vec<Regex>,
+    crutches_clean: Vec<Regex>,
+    crutches_scan: Vec<(&'static str, &'static str, Regex)>,
+    phrases: Vec<(&'static str, &'static str, &'static str, Risk, Regex)>,
+    bold_lead_clean: Option<Regex>,
+    bold_lead_scan: Option<Regex>,
+    em_dash: Option<Regex>,
+    multi_space: Option<Regex>,
+    contrastive_rewrite_1: Option<Regex>,
+    contrastive_rewrite_2: Option<Regex>,
+    contrastive_rewrite_3: Option<Regex>,
+    contrastive_scan: Vec<Regex>,
+    superficial_ing: Option<Regex>,
+    vague_attrib: Option<Regex>,
+    rule_of_three: Option<Regex>,
+}
+
+fn ai_regexes() -> &'static CompiledAiRegexes {
+    static CACHE: OnceLock<CompiledAiRegexes> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let chatbot = CHATBOT_ARTIFACTS
+            .iter()
+            .filter_map(|&pat| Regex::new(pat).ok())
+            .collect();
+
+        let crutches_clean = HUMANIZER_CRUTCHES
+            .iter()
+            .filter_map(|&(phrase, _)| {
+                let escaped = regex::escape(phrase);
+                let pattern = format!(r"(^|[\n.!?]\s+){escaped}\s*");
+                RegexBuilder::new(&pattern)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .collect();
+
+        let crutches_scan = HUMANIZER_CRUTCHES
+            .iter()
+            .filter_map(|&(phrase, reason)| {
+                let escaped = regex::escape(phrase);
+                let pat = format!(r"(?:^|[\n.!?]\s+){escaped}");
+                RegexBuilder::new(&pat)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+                    .map(|re| (phrase, reason, re))
+            })
+            .collect();
+
+        let phrases = PHRASE_REPLACEMENTS
+            .iter()
+            .filter_map(|&(needle, replacement, category, risk)| {
+                let has_trailing_punct = needle.ends_with(',') || needle.ends_with(':');
+                let escaped = regex::escape(needle);
+                let pattern = if has_trailing_punct {
+                    format!(r"\b{escaped}")
+                } else {
+                    format!(r"\b{escaped}\b")
+                };
+                RegexBuilder::new(&pattern)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+                    .map(|re| (needle, replacement, category, risk, re))
+            })
+            .collect();
+
+        let contrastive_scan = [
+            r"\b(?:it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but)\s+(?:about\s+)?[^.!?\n]{3,55}",
+            r"\b(?:isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+[^.!?\n]{3,45}",
+            r"\bless\s+about\s+[^.!?\n]{3,40}\s+and\s+more\s+about\s+[^.!?\n]{3,40}",
+        ]
+        .iter()
+        .filter_map(|&pat| RegexBuilder::new(pat).case_insensitive(true).build().ok())
+        .collect();
+
+        CompiledAiRegexes {
+            chatbot,
+            crutches_clean,
+            crutches_scan,
+            phrases,
+            bold_lead_clean: Regex::new(r"(?m)^(\s*[-*•]\s+)\*\*([^*\n]{1,60})\*\*([:—-])").ok(),
+            bold_lead_scan: Regex::new(r"(?m)^\s*[-*•]\s+\*\*[^*\n]{1,60}\*\*[:—-]").ok(),
+            em_dash: Regex::new(r"\s*—\s*").ok(),
+            multi_space: Regex::new(r"[ \t]{2,}").ok(),
+            contrastive_rewrite_1: RegexBuilder::new(
+                r"\b(?P<subj>it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but(?:\s+it(?:'s| is))?)\s+(?P<rhs>(?:about\s+)?[^.!?\n]{3,65})",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+            contrastive_rewrite_2: RegexBuilder::new(
+                r"\b(?P<lead>(?:it|they)\s+)?(?P<verb>isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+            contrastive_rewrite_3: RegexBuilder::new(
+                r"\bless\s+about\s+[^.!?\n]{3,40}\s+and\s+more\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+            contrastive_scan,
+            superficial_ing: RegexBuilder::new(
+                r",\s+(?:underscoring|highlighting|demonstrating|showcasing|emphasizing|reflecting|fostering|ensuring|paving the way|illustrating|reinforcing)\b[^.!?\n]{0,60}",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+            vague_attrib: RegexBuilder::new(
+                r"\b(?:experts (?:say|agree|suggest|warn)|studies show|research suggests|many observers note|industry leaders agree|critics argue)\b",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+            rule_of_three: RegexBuilder::new(
+                r"\b([a-z]{4,16}),\s+([a-z]{4,16}),\s+and\s+(?:more\s+)?([a-z]{4,16})\b",
+            )
+            .case_insensitive(true)
+            .build()
+            .ok(),
+        }
+    })
+}
+
 #[derive(Debug, Clone)]
 struct SentenceSpan<'a> {
     start: usize,
@@ -913,16 +1043,16 @@ fn apply_deterministic_clean(
         }
     }
 
+    let rx = ai_regexes();
+
     // 2. Strip chatbot preambles, outros & formulaic conclusions
     if options.remove_chatbot_artifacts {
         let mut removed = 0u32;
-        for &pat in CHATBOT_ARTIFACTS {
-            if let Ok(re) = Regex::new(pat) {
-                let n = re.find_iter(&text).count() as u32;
-                if n > 0 {
-                    removed += n;
-                    text = re.replace_all(&text, "").into_owned();
-                }
+        for re in &rx.chatbot {
+            let n = re.find_iter(&text).count() as u32;
+            if n > 0 {
+                removed += n;
+                text = re.replace_all(&text, "").into_owned();
             }
         }
         if removed > 0 {
@@ -938,15 +1068,11 @@ fn apply_deterministic_clean(
     // 3. Strip forced AI-humanizer conversational crutches
     if options.strip_humanizer_crutches {
         let mut crutch_count = 0u32;
-        for &(phrase, _) in HUMANIZER_CRUTCHES {
-            let escaped = regex::escape(phrase);
-            let pattern = format!(r"(^|[\n.!?]\s+){escaped}\s*");
-            if let Ok(re) = RegexBuilder::new(&pattern).case_insensitive(true).build() {
-                let n = re.find_iter(&text).count() as u32;
-                if n > 0 {
-                    crutch_count += n;
-                    text = strip_leading_crutch(&text, &re);
-                }
+        for re in &rx.crutches_clean {
+            let n = re.find_iter(&text).count() as u32;
+            if n > 0 {
+                crutch_count += n;
+                text = strip_leading_crutch(&text, re);
             }
         }
         if crutch_count > 0 {
@@ -975,32 +1101,23 @@ fn apply_deterministic_clean(
 
     // 5. Deterministic plain-English replacements from the 95+ entry table
     if options.replace_ai_phrases {
-        for &(needle, replacement, category, _) in PHRASE_REPLACEMENTS {
-            let has_trailing_punct = needle.ends_with(',') || needle.ends_with(':');
-            let escaped = regex::escape(needle);
-            let pattern = if has_trailing_punct {
-                format!(r"\b{escaped}")
-            } else {
-                format!(r"\b{escaped}\b")
-            };
-            if let Ok(re) = RegexBuilder::new(&pattern).case_insensitive(true).build() {
-                let n = re.find_iter(&text).count() as u32;
-                if n > 0 {
-                    text = replace_preserving_case(&text, &re, replacement);
-                    changes.push(AiCleanChange {
-                        category: category.to_owned(),
-                        before: needle.to_owned(),
-                        after: replacement.to_owned(),
-                        count: n,
-                    });
-                }
+        for &(needle, replacement, category, _, ref re) in &rx.phrases {
+            let n = re.find_iter(&text).count() as u32;
+            if n > 0 {
+                text = replace_preserving_case(&text, re, replacement);
+                changes.push(AiCleanChange {
+                    category: category.to_owned(),
+                    before: needle.to_owned(),
+                    after: replacement.to_owned(),
+                    count: n,
+                });
             }
         }
     }
 
     // 6. Ease formatting tells (em-dash overuse, bold-lead bullet lists, emoji headers)
     if options.ease_formatting {
-        if let Ok(re_bold) = Regex::new(r"(?m)^(\s*[-*•]\s+)\*\*([^*\n]{1,60})\*\*([:—-])") {
+        if let Some(re_bold) = &rx.bold_lead_clean {
             let n = re_bold.find_iter(&text).count() as u32;
             if n > 0 {
                 text = re_bold.replace_all(&text, "$1$2$3").into_owned();
@@ -1026,7 +1143,7 @@ fn apply_deterministic_clean(
 
         let em_count = text.matches('—').count();
         if em_count >= 2 {
-            if let Ok(re_em) = Regex::new(r"\s*—\s*") {
+            if let Some(re_em) = &rx.em_dash {
                 text = re_em.replace_all(&text, ", ").into_owned();
                 changes.push(AiCleanChange {
                     category: "Em-Dash Overuse".to_owned(),
@@ -1038,23 +1155,19 @@ fn apply_deterministic_clean(
         }
     }
 
-    if let Ok(re_spaces) = Regex::new(r"[ \t]{2,}") {
+    if let Some(re_spaces) = &rx.multi_space {
         text = re_spaces.replace_all(&text, " ").into_owned();
     }
     (text.trim().to_owned(), changes)
 }
 
 fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
+    let rx = ai_regexes();
     let mut text = input.to_owned();
     let mut total = 0_u32;
 
     // 1) "it's not just about X — it's about Y" -> "it is mainly about Y"
-    if let Ok(re1) = RegexBuilder::new(
-        r"\b(?P<subj>it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but(?:\s+it(?:'s| is))?)\s+(?P<rhs>(?:about\s+)?[^.!?\n]{3,65})",
-    )
-    .case_insensitive(true)
-    .build()
-    {
+    if let Some(re1) = &rx.contrastive_rewrite_1 {
         let mut out = String::with_capacity(text.len());
         let mut last = 0_usize;
         for caps in re1.captures_iter(&text) {
@@ -1066,9 +1179,17 @@ fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
             }
             let cap_first = subj.chars().next().is_some_and(char::is_uppercase);
             let stem = if subj.to_ascii_lowercase().starts_with("this") {
-                if cap_first { "This is mainly " } else { "this is mainly " }
+                if cap_first {
+                    "This is mainly "
+                } else {
+                    "this is mainly "
+                }
             } else if subj.to_ascii_lowercase().starts_with("that") {
-                if cap_first { "That is mainly " } else { "that is mainly " }
+                if cap_first {
+                    "That is mainly "
+                } else {
+                    "that is mainly "
+                }
             } else if cap_first {
                 "It is mainly "
             } else {
@@ -1088,12 +1209,7 @@ fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
     }
 
     // 2) "it isn't about X, it's about Y" -> "it is mainly about Y"
-    if let Ok(re2) = RegexBuilder::new(
-        r"\b(?P<lead>(?:it|they)\s+)?(?P<verb>isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
-    )
-    .case_insensitive(true)
-    .build()
-    {
+    if let Some(re2) = &rx.contrastive_rewrite_2 {
         let mut count2 = 0_u32;
         let mut out = String::with_capacity(text.len());
         let mut last = 0_usize;
@@ -1126,12 +1242,7 @@ fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
     }
 
     // 3) "less about X and more about Y" -> "mainly about Y"
-    if let Ok(re3) = RegexBuilder::new(
-        r"\bless\s+about\s+[^.!?\n]{3,40}\s+and\s+more\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
-    )
-    .case_insensitive(true)
-    .build()
-    {
+    if let Some(re3) = &rx.contrastive_rewrite_3 {
         let mut count3 = 0_u32;
         let mut out = String::with_capacity(text.len());
         let mut last = 0_usize;
@@ -1411,74 +1522,59 @@ fn scan_direct_ai_patterns(
     findings: &mut Vec<AiFinding>,
     hit_spans: &mut Vec<(usize, String)>,
 ) -> u32 {
+    let rx = ai_regexes();
     let mut hits = 0u32;
 
-    for &pat in CHATBOT_ARTIFACTS {
-        if let Ok(re) = Regex::new(pat) {
-            for m in re.find_iter(input).take(4) {
-                hits += 1;
-                hit_spans.push((m.start(), "Chatbot Artifact".to_owned()));
-                findings.push(AiFinding {
-                    id: String::new(),
-                    category: "Chatbot Artifact".to_owned(),
-                    detector: "direct".to_owned(),
-                    pattern: "AI assistant preamble / closing".to_owned(),
-                    matched: sanitize_value(m.as_str()),
-                    suggestion: Some("Remove chatbot boilerplate".to_owned()),
-                    auto_cleanable: true,
-                    risk: Risk::High,
-                    location: byte_offset_to_location(input, line_starts, m.start()),
-                    explanation: "Direct conversational wrapper typical of LLM chat responses."
-                        .to_owned(),
-                });
-            }
+    for re in &rx.chatbot {
+        for m in re.find_iter(input).take(4) {
+            hits += 1;
+            hit_spans.push((m.start(), "Chatbot Artifact".to_owned()));
+            findings.push(AiFinding {
+                id: String::new(),
+                category: "Chatbot Artifact".to_owned(),
+                detector: "direct".to_owned(),
+                pattern: "AI assistant preamble / closing".to_owned(),
+                matched: sanitize_value(m.as_str()),
+                suggestion: Some("Remove chatbot boilerplate".to_owned()),
+                auto_cleanable: true,
+                risk: Risk::High,
+                location: byte_offset_to_location(input, line_starts, m.start()),
+                explanation: "Direct conversational wrapper typical of LLM chat responses."
+                    .to_owned(),
+            });
         }
     }
 
     let mut covered_ranges: Vec<(usize, usize)> = Vec::new();
-    for &(needle, replacement, category, risk) in PHRASE_REPLACEMENTS {
-        let has_trailing_punct = needle.ends_with(',') || needle.ends_with(':');
-        let escaped = regex::escape(needle);
-        let pattern = if has_trailing_punct {
-            format!(r"\b{escaped}")
-        } else {
-            format!(r"\b{escaped}\b")
-        };
-        if let Ok(re) = RegexBuilder::new(&pattern).case_insensitive(true).build() {
-            for m in re.find_iter(input).take(4) {
-                let overlaps = covered_ranges
-                    .iter()
-                    .any(|&(s, e)| m.start() < e && m.end() > s);
-                if overlaps {
-                    continue;
-                }
-                covered_ranges.push((m.start(), m.end()));
-                hits += 1;
-                hit_spans.push((m.start(), category.to_owned()));
-                findings.push(AiFinding {
-                    id: String::new(),
-                    category: category.to_owned(),
-                    detector: "direct".to_owned(),
-                    pattern: format!("AI-ism: \"{needle}\""),
-                    matched: sanitize_value(m.as_str()),
-                    suggestion: Some(replacement.to_owned()),
-                    auto_cleanable: true,
-                    risk,
-                    location: byte_offset_to_location(input, line_starts, m.start()),
-                    explanation: format!(
-                        "Over-represented in LLM-generated prose; plainer alternative: \"{replacement}\"."
-                    ),
-                });
+    for &(needle, replacement, category, risk, ref re) in &rx.phrases {
+        for m in re.find_iter(input).take(4) {
+            let overlaps = covered_ranges
+                .iter()
+                .any(|&(s, e)| m.start() < e && m.end() > s);
+            if overlaps {
+                continue;
             }
+            covered_ranges.push((m.start(), m.end()));
+            hits += 1;
+            hit_spans.push((m.start(), category.to_owned()));
+            findings.push(AiFinding {
+                id: String::new(),
+                category: category.to_owned(),
+                detector: "direct".to_owned(),
+                pattern: format!("AI-ism: \"{needle}\""),
+                matched: sanitize_value(m.as_str()),
+                suggestion: Some(replacement.to_owned()),
+                auto_cleanable: true,
+                risk,
+                location: byte_offset_to_location(input, line_starts, m.start()),
+                explanation: format!(
+                    "Over-represented in LLM-generated prose; plainer alternative: \"{replacement}\"."
+                ),
+            });
         }
     }
 
-    if let Ok(re_ing) = RegexBuilder::new(
-        r",\s+(?:underscoring|highlighting|demonstrating|showcasing|emphasizing|reflecting|fostering|ensuring|paving the way|illustrating|reinforcing)\b[^.!?\n]{0,60}",
-    )
-    .case_insensitive(true)
-    .build()
-    {
+    if let Some(re_ing) = &rx.superficial_ing {
         for m in re_ing.find_iter(input).take(4) {
             hits += 1;
             hit_spans.push((m.start(), "Superficial -ing Clause".to_owned()));
@@ -1498,12 +1594,7 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    if let Ok(re_vague) = RegexBuilder::new(
-        r"\b(?:experts (?:say|agree|suggest|warn)|studies show|research suggests|many observers note|industry leaders agree|critics argue)\b",
-    )
-    .case_insensitive(true)
-    .build()
-    {
+    if let Some(re_vague) = &rx.vague_attrib {
         for m in re_vague.find_iter(input).take(3) {
             hits += 1;
             hit_spans.push((m.start(), "Vague Attribution".to_owned()));
@@ -1523,11 +1614,7 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    if let Ok(re_triad) =
-        RegexBuilder::new(r"\b([a-z]{4,16}),\s+([a-z]{4,16}),\s+and\s+(?:more\s+)?([a-z]{4,16})\b")
-            .case_insensitive(true)
-            .build()
-    {
+    if let Some(re_triad) = &rx.rule_of_three {
         let triads: Vec<_> = re_triad.find_iter(input).collect();
         if triads.len() >= 2 {
             hits += 1;
@@ -1571,60 +1658,50 @@ fn scan_humanizer_patterns(
     findings: &mut Vec<AiFinding>,
     hit_spans: &mut Vec<(usize, String)>,
 ) -> u32 {
+    let rx = ai_regexes();
     let mut hits = 0u32;
 
-    let contrastive_patterns = [
-        r"\b(?:it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but)\s+(?:about\s+)?[^.!?\n]{3,55}",
-        r"\b(?:isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+[^.!?\n]{3,45}",
-        r"\bless\s+about\s+[^.!?\n]{3,40}\s+and\s+more\s+about\s+[^.!?\n]{3,40}",
-    ];
-    for pat in contrastive_patterns {
-        if let Ok(re) = RegexBuilder::new(pat).case_insensitive(true).build() {
-            for m in re.find_iter(input).take(4) {
-                hits += 1;
-                hit_spans.push((m.start(), "Contrastive Cadence".to_owned()));
-                findings.push(AiFinding {
-                    id: String::new(),
-                    category: "Contrastive Cadence".to_owned(),
-                    detector: "humanizer".to_owned(),
-                    pattern: "\"Not just X, it's Y\" structure".to_owned(),
-                    matched: sanitize_value(m.as_str()),
-                    suggestion: Some("Rewrite into a direct plain statement".to_owned()),
-                    auto_cleanable: true,
-                    risk: Risk::High,
-                    location: byte_offset_to_location(input, line_starts, m.start()),
-                    explanation: "One of the strongest tells of AI text (especially after asking an AI to 'humanize' prose). State what something IS directly instead of framing it as a dramatic contrast."
-                        .to_owned(),
-                });
-            }
+    for re in &rx.contrastive_scan {
+        for m in re.find_iter(input).take(4) {
+            hits += 1;
+            hit_spans.push((m.start(), "Contrastive Cadence".to_owned()));
+            findings.push(AiFinding {
+                id: String::new(),
+                category: "Contrastive Cadence".to_owned(),
+                detector: "humanizer".to_owned(),
+                pattern: "\"Not just X, it's Y\" structure".to_owned(),
+                matched: sanitize_value(m.as_str()),
+                suggestion: Some("Rewrite into a direct plain statement".to_owned()),
+                auto_cleanable: true,
+                risk: Risk::High,
+                location: byte_offset_to_location(input, line_starts, m.start()),
+                explanation: "One of the strongest tells of AI text (especially after asking an AI to 'humanize' prose). State what something IS directly instead of framing it as a dramatic contrast."
+                    .to_owned(),
+            });
         }
     }
 
-    for &(phrase, reason) in HUMANIZER_CRUTCHES {
-        let escaped = regex::escape(phrase);
-        let pat = format!(r"(?:^|[\n.!?]\s+){escaped}");
-        if let Ok(re) = RegexBuilder::new(&pat).case_insensitive(true).build() {
-            for m in re.find_iter(input).take(3) {
-                hits += 1;
-                // Point inside the matched phrase (skip leading delimiter whitespace)
-                let offset = m
-                    .as_str()
-                    .find(|c: char| c.is_ascii_alphabetic())
-                    .map_or(m.start(), |rel| m.start() + rel);
-                hit_spans.push((offset, "Humanizer Crutch".to_owned()));
-                findings.push(AiFinding {
-                    id: String::new(),
-                    category: "Humanizer Crutch".to_owned(),
-                    detector: "humanizer".to_owned(),
-                    pattern: format!("Forced casual hook: \"{phrase}\""),
-                    matched: sanitize_value(m.as_str()),
-                    suggestion: Some("Remove conversational crutch".to_owned()),
-                    auto_cleanable: true,
-                    risk: Risk::High,
-                    location: byte_offset_to_location(input, line_starts, offset),
-                    explanation: reason.to_owned(),
-                });
-            }
+    for &(phrase, reason, ref re) in &rx.crutches_scan {
+        for m in re.find_iter(input).take(3) {
+            hits += 1;
+            // Point inside the matched phrase (skip leading delimiter whitespace)
+            let offset = m
+                .as_str()
+                .find(|c: char| c.is_ascii_alphabetic())
+                .map_or(m.start(), |rel| m.start() + rel);
+            hit_spans.push((offset, "Humanizer Crutch".to_owned()));
+            findings.push(AiFinding {
+                id: String::new(),
+                category: "Humanizer Crutch".to_owned(),
+                detector: "humanizer".to_owned(),
+                pattern: format!("Forced casual hook: \"{phrase}\""),
+                matched: sanitize_value(m.as_str()),
+                suggestion: Some("Remove conversational crutch".to_owned()),
+                auto_cleanable: true,
+                risk: Risk::High,
+                location: byte_offset_to_location(input, line_starts, offset),
+                explanation: reason.to_owned(),
+            });
         }
     }
 
@@ -1820,7 +1897,7 @@ fn scan_formatting_patterns(
         });
     }
 
-    if let Ok(re_bold) = Regex::new(r"(?m)^\s*[-*•]\s+\*\*[^*\n]{1,60}\*\*[:—-]") {
+    if let Some(re_bold) = &ai_regexes().bold_lead_scan {
         let matches: Vec<_> = re_bold.find_iter(input).collect();
         if matches.len() >= 2 {
             hits += 1;

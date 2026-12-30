@@ -23,4 +23,9 @@ ts-rs = "12.0.1"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false }
 serde_json = "1.0.157"
+
+[[bench]]
+name = "core_perf"
+harness = false
