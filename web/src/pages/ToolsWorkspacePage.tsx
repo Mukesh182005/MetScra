@@ -141,6 +141,7 @@ export function ToolsWorkspacePage({
     activeOption.id === "image-viewer" ||
     activeOption.id === "pdf-viewer" ||
     activeOption.id === "docs-viewer" ||
+    activeOption.id === "video-viewer" ||
     activeOption.id === "audio-viewer";
   const isCleanerOption =
     activeOption.id === "image-remover" ||
@@ -148,6 +149,7 @@ export function ToolsWorkspacePage({
     activeOption.id === "image-ai" ||
     activeOption.id === "pdf-remover" ||
     activeOption.id === "docs-remover" ||
+    activeOption.id === "video-remover" ||
     activeOption.id === "audio-remover" ||
     activeOption.id === "text-pii-cleaner";
   const isPdfSanitizeOption = activeOption.id === "pdf-sanitize";
@@ -158,9 +160,11 @@ export function ToolsWorkspacePage({
         ? "pdf"
         : activeOption.id === "docs-editor"
           ? "docs"
-          : activeOption.id === "audio-editor"
-            ? "audio"
-            : null;
+          : activeOption.id === "video-editor"
+            ? "video"
+            : activeOption.id === "audio-editor"
+              ? "audio"
+              : null;
   const isAiTextOption = activeOption.id === "text-ai-audit" || activeOption.id === "text-ai-changer";
   const activeCleanMode: CleanMode =
     activeOption.id === "image-exif"

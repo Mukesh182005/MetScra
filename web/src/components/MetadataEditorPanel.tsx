@@ -124,12 +124,24 @@ const SCHEMAS: Record<
   },
   video: {
     title: "Lossless Video Metadata Editor",
-    accept: ".mp4,.mov,.m4v,.webm,.mkv,video/*",
-    formatLabel: "Video",
+    accept: ".mp4,.mov,.m4v,.3gp,.webm,.mkv,video/*",
+    formatLabel: "MP4, MOV, M4V, WebM, or MKV",
     extHint: "mp4 / webm",
-    supportedTypes: [],
-    stripNote: "Strips unedited container atoms while leaving video/audio streams untouched.",
-    fields: [],
+    supportedTypes: ["mp4", "webm"],
+    stripNote:
+      "Strips unedited GPS/XMP/udta/meta atoms with exact stco/co64 offset repair (MP4/MOV) or overwrites Info/Tags/Attachments in-place with EBML Void (WebM/MKV) — zero re-encoding.",
+    fields: [
+      { key: "title", label: "Title", placeholder: "e.g. North Ridge Timelapse", hint: "MP4 ©nam / MKV TITLE", matchFields: ["title"] },
+      { key: "artist", label: "Artist / Creator", placeholder: "e.g. Field Desk", hint: "MP4 ©ART / MKV ARTIST", matchFields: ["artist", "author"] },
+      { key: "album", label: "Album / Series", placeholder: "e.g. Coastal Survey", hint: "MP4 ©alb / MKV ALBUM", matchFields: ["album"] },
+      { key: "year", label: "Year / Release Date", placeholder: "e.g. 2026", hint: "MP4 ©day / MKV DATE_RELEASED", matchFields: ["year", "date_released"] },
+      { key: "genre", label: "Genre", placeholder: "e.g. Documentary", hint: "MP4 ©gen / MKV GENRE", matchFields: ["genre"] },
+      { key: "composer", label: "Composer", placeholder: "e.g. Studio Desk", hint: "MP4 ©wrt / MKV COMPOSER", matchFields: ["composer"] },
+      { key: "copyright", label: "Copyright", placeholder: "e.g. © 2026 Studio", hint: "MP4 cprt / MKV COPYRIGHT", matchFields: ["copyright"] },
+      { key: "encoder", label: "Encoder / Software", placeholder: "e.g. FFmpeg", hint: "MP4 ©too / MKV ENCODER", matchFields: ["encoder", "software", "writingapp", "muxingapp"] },
+      { key: "description", label: "Description", placeholder: "Short clip synopsis", hint: "MP4 desc / MKV DESCRIPTION", wide: true, matchFields: ["description"] },
+      { key: "comment", label: "Comment", placeholder: "Optional container notes", hint: "MP4 ©cmt / MKV COMMENT", wide: true, matchFields: ["comment"] },
+    ],
   },
 };
 
@@ -228,7 +240,7 @@ export function MetadataEditorPanel({
     }
     onEdit({
       strip_other_tags: stripOtherTags,
-      strip_cover_art: kind === "audio" || kind === "video" ? stripCoverArt : false,
+      strip_cover_art: kind === "audio" ? stripCoverArt : false,
       fields,
       custom_fields,
     });
@@ -512,7 +524,7 @@ export function MetadataEditorPanel({
                     add or clear only the individual fields you change above.
                   </span>
                 </label>
-                {(kind === "audio" || kind === "video") && (
+                {kind === "audio" && (
                   <label className="flex cursor-pointer items-start gap-3 border-t border-[var(--line)] pt-3">
                     <input
                       type="checkbox"

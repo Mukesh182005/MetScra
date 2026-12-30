@@ -560,7 +560,7 @@ export function FileWorkbench(props: FileWorkbenchProps) {
             .
           </p>
           <p className="mt-8 font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--ink-3)]">
-            JPEG · PNG · PDF · DOCX · TXT · Up to 50 MB · 100% offline
+            JPEG · PNG · PDF · DOCX · Audio (MP3/M4A/WAV/FLAC/OGG) · Video (MP4/MOV/WebM) · TXT · Up to 50 MB · 100% offline
           </p>
         </div>
       )}
@@ -1263,10 +1263,10 @@ export function FileWorkbench(props: FileWorkbenchProps) {
       ) : (
         <p className="mt-7 text-[14px] leading-relaxed text-[var(--ink-3)]">
           {isInspectOnly
-            ? "No file inspected yet. Drop any JPEG, PNG, PDF, DOCX or plain-text file above to run a complete structural X-Ray — or try an offline specimen below."
+            ? "No file inspected yet. Drop any JPEG, PNG, PDF, DOCX, audio, video, or plain-text file above to run a complete structural X-Ray — or try an offline specimen below."
             : isCleanOnly
               ? "No file loaded yet. Drop a file above (or inspect one first on 01 Inspect) to see every cleanable detail and clear them in one click."
-              : "No file inspected yet. Drop any JPEG, PNG, PDF, DOCX or plain-text file above — or try one of the offline specimens below."}
+              : "No file inspected yet. Drop any JPEG, PNG, PDF, DOCX, audio, video, or plain-text file above — or try one of the offline specimens below."}
         </p>
       )}
     </div>

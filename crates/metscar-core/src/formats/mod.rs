@@ -1,8 +1,10 @@
 pub mod audio;
 pub mod docx;
+pub mod ebml;
 pub mod exif;
 pub mod iptc;
 pub mod jpeg;
+pub mod mp4;
 pub mod pdf;
 pub mod png;
 pub mod text;

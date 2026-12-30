@@ -34,6 +34,45 @@ function makePlantedPng(authorValue = "TEST_AUTHOR"): Buffer {
   return Buffer.concat([sig, ihdr, author, software, idat, iend, trailing].map((u) => Buffer.from(u)));
 }
 
+function makePlantedMp4(): Buffer {
+  const box = (fourcc: string, payload: Buffer): Buffer => {
+    const out = Buffer.alloc(8 + payload.length);
+    out.writeUInt32BE(out.length, 0);
+    out.write(fourcc, 4, 4, "latin1");
+    payload.copy(out, 8);
+    return out;
+  };
+  const ftyp = box("ftyp", Buffer.from("isom\x00\x00\x02\x00isomiso2mp41", "latin1"));
+  const mvhdPayload = Buffer.alloc(100);
+  mvhdPayload.writeUInt32BE(3_800_000_000, 4); // creation_time
+  mvhdPayload.writeUInt32BE(3_800_000_000, 8); // modification_time
+  const mvhd = box("mvhd", mvhdPayload);
+
+  const gpsText = Buffer.from("+12.9716+077.5946/", "latin1");
+  const gpsPayload = Buffer.alloc(4 + gpsText.length);
+  gpsPayload.writeUInt16BE(gpsText.length, 0);
+  gpsText.copy(gpsPayload, 4);
+  const xyz = box("\xA9xyz", gpsPayload);
+  const udta = box("udta", xyz);
+
+  const mdatPayload = Buffer.from("RAW_VIDEO_STREAM_PAYLOAD_1234", "latin1");
+  const mdat = box("mdat", mdatPayload);
+
+  const makeTrak = (stcoOffset: number): Buffer => {
+    const stcoPayload = Buffer.alloc(12);
+    stcoPayload.writeUInt32BE(1, 4);
+    stcoPayload.writeUInt32BE(stcoOffset, 8);
+    const stbl = box("stbl", box("stco", stcoPayload));
+    return box("trak", box("mdia", box("minf", stbl)));
+  };
+
+  // Compute exact original mdat payload byte offset: ftyp + moov + 8 (mdat hdr)
+  const dummyMoov = box("moov", Buffer.concat([mvhd, udta, makeTrak(0)]));
+  const realOffset = ftyp.length + dummyMoov.length + 8;
+  const moov = box("moov", Buffer.concat([mvhd, udta, makeTrak(realOffset)]));
+  return Buffer.concat([ftyp, moov, mdat]);
+}
+
 test("inspects, cleans and downloads an image completely offline with zero network requests", async ({
   page,
   context,
@@ -266,9 +305,20 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByTestId("edit-result-status")).toContainText("EDIT VERIFIED");
   await expect(page.locator(".findings-list")).toContainText("<script>alert(1)</script>");
 
-  // Verify unfinished phase options honestly show "Not supported yet"
+  // Verify Phase E Video Suite is live (0 "Soon" badges across Video options) and strips MP4 GPS offline
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Video$/i }).click();
-  await expect(page.getByTestId("tool-not-supported-yet")).toContainText("Not supported yet");
+  await expect(page.getByTestId("tool-not-supported-yet")).toHaveCount(0);
+  await page.getByTestId("tool-opt-video-remover").click();
+  await page.getByTestId("file-input").setInputFiles({
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    buffer: makePlantedMp4(),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("MP4 / MOV video");
+  await expect(page.locator(".findings-list")).toContainText("GPS");
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+  await expect(page.getByTestId("after-empty")).toBeVisible();
 
   // Switch to Text & AI right on the same page: detects AI-humanized text, cleans tells, and blocks XSS
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Text & AI$/i }).click();

@@ -52,6 +52,8 @@ pub enum FileType {
     Wav,
     Flac,
     Ogg,
+    Mp4,
+    Webm,
     Unknown,
 }
 
@@ -68,6 +70,8 @@ impl FileType {
             FileType::Wav => "WAV audio",
             FileType::Flac => "FLAC audio",
             FileType::Ogg => "OGG / Opus audio",
+            FileType::Mp4 => "MP4 / MOV video",
+            FileType::Webm => "WebM / MKV video",
             FileType::Unknown => "Unknown",
         }
     }
@@ -85,6 +89,8 @@ impl FileType {
             FileType::Wav => "wav",
             FileType::Flac => "flac",
             FileType::Ogg => "ogg",
+            FileType::Mp4 => "mp4",
+            FileType::Webm => "webm",
             FileType::Unknown => "bin",
         }
     }

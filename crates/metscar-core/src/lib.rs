@@ -120,6 +120,28 @@ pub fn inspect_with_options(bytes: &[u8], file_name: &str, options: &CleanOption
                 }
             }
         }
+        FileType::Mp4 => match formats::mp4::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        FileType::Webm => match formats::ebml::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
         other => {
             report.errors.push(not_supported_yet(other));
             report.status = Some(Status::Error);
@@ -164,6 +186,8 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
         ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
             clean_audio(bytes, ft, report)
         }
+        FileType::Mp4 => clean_video(bytes, report, formats::mp4::inspect, formats::mp4::clean),
+        FileType::Webm => clean_video(bytes, report, formats::ebml::inspect, formats::ebml::clean),
         other => {
             report.errors.push(not_supported_yet(other));
             let status = verify::decide_status(false, &report.errors, &[], false);
@@ -526,6 +550,8 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
         ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
             edit_audio(bytes, ft, report, patch)
         }
+        FileType::Mp4 => edit_video(bytes, report, patch, formats::mp4::inspect, formats::mp4::edit),
+        FileType::Webm => edit_video(bytes, report, patch, formats::ebml::inspect, formats::ebml::edit),
         other => {
             report.errors.push(format!(
                 "Metadata editing for {} files is not supported yet.",
@@ -856,6 +882,132 @@ fn edit_audio(
                 report,
                 output: None,
             };
+        }
+    };
+
+    if let Err(e) = verify::verify_edit(patch, None, &after_scan.findings, None) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_edit_status(true, &report.errors, !report.warnings.is_empty());
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(edited.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn clean_video<FInspect, FClean>(
+    bytes: &[u8],
+    mut report: Report,
+    inspect_fn: FInspect,
+    clean_fn: FClean,
+) -> CleanOutcome
+where
+    FInspect: Fn(&[u8]) -> Result<formats::mp4::VideoInspect, String>,
+    FClean: Fn(&[u8]) -> Result<formats::mp4::VideoClean, String>,
+{
+    let before_scan = match inspect_fn(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match clean_fn(bytes) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    let after_scan = match inspect_fn(&cleaned.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+
+    if let Err(e) = verify::check_no_added_document_metadata(&report.before, &after_scan.findings) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn edit_video<FInspect, FEdit>(
+    bytes: &[u8],
+    mut report: Report,
+    patch: &MetadataEditPatch,
+    inspect_fn: FInspect,
+    edit_fn: FEdit,
+) -> CleanOutcome
+where
+    FInspect: Fn(&[u8]) -> Result<formats::mp4::VideoInspect, String>,
+    FEdit: Fn(&[u8], &MetadataEditPatch) -> Result<formats::mp4::VideoClean, String>,
+{
+    let before_scan = match inspect_fn(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let edited = match edit_fn(bytes, patch) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(edited.warnings);
+
+    let after_scan = match inspect_fn(&edited.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("Verification re-scan after edit failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
         }
     };
 

@@ -87,11 +87,15 @@ fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
     if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
         return Ok(FileType::Wav);
     }
+    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Ok(FileType::Webm);
+    }
     if bytes.len() >= 12 && bytes.get(4..8) == Some(b"ftyp") {
         if let Some(brand) = bytes.get(8..12) {
             if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
                 return Ok(FileType::M4a);
             }
+            return Ok(FileType::Mp4);
         }
     }
     if bytes.starts_with(b"ID3") {
@@ -228,6 +232,8 @@ fn type_from_extension(file_name: &str) -> Option<FileType> {
         "wav" | "wave" => Some(FileType::Wav),
         "flac" => Some(FileType::Flac),
         "ogg" | "oga" | "opus" => Some(FileType::Ogg),
+        "mp4" | "mov" | "m4v" | "3gp" => Some(FileType::Mp4),
+        "webm" | "mkv" => Some(FileType::Webm),
         _ => None,
     }
 }

@@ -110,9 +110,9 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     accepts: ".mp4,.mov,.m4v,.webm,.mkv,video/*",
     summary: "Lossless container-level ISO-BMFF & EBML metadata inspection, removal (with stco/co64 offset repair) & editing.",
     options: [
-      { id: "video-viewer", label: "Metadata Viewer", desc: "Walk MP4/MOV atoms (GPS ©xyz, XMP uuid, mvhd timestamps, ilst) & WebM/MKV EBML Info/Tags.", live: false, phaseNote: "Phase E — Video Engine" },
-      { id: "video-remover", label: "Metadata Remover", desc: "Losslessly strip udta/meta/uuid/GPS & zero timestamps with stco/co64 repair — zero video re-encoding.", live: false, phaseNote: "Phase E — Video Engine" },
-      { id: "video-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Artist, Album, Year, Comment, Copyright & Encoder into name.edited.mp4/.webm.", live: false, phaseNote: "Phase E — Video Engine" },
+      { id: "video-viewer", label: "Metadata Viewer", desc: "Walk MP4/MOV atoms (GPS ©xyz, XMP uuid, mvhd timestamps, ilst) & WebM/MKV EBML Info/Tags.", live: true },
+      { id: "video-remover", label: "Metadata Remover", desc: "Losslessly strip udta/meta/uuid/GPS & zero timestamps with stco/co64 repair — zero video re-encoding.", live: true },
+      { id: "video-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Artist, Album, Year, Comment, Copyright & Encoder into name.edited.mp4/.webm.", live: true },
     ],
   },
   {
