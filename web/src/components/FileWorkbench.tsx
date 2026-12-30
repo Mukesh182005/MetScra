@@ -334,7 +334,7 @@ function StructurePanel({ details }: { details: FileDetails }) {
           No structural entries match this filter.
         </p>
       ) : (
-        <div className="overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
+        <div className="table-frame overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
           <table className="w-full min-w-[580px] border-collapse text-left" data-testid="structure-table">
             <thead>
               <tr className="bg-[var(--dark)] font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--cream)]">
@@ -514,9 +514,7 @@ export function FileWorkbench(props: FileWorkbenchProps) {
               : "border-dashed border-[var(--line-strong)] bg-[var(--surface)]"
           }`}
         >
-          {(dragging || busy) && (
-            <span className="scan-line absolute left-0 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />
-          )}
+          {(dragging || busy) && <span className="scan-line" aria-hidden="true" />}
           <Cross className="left-2 top-2" />
           <Cross className="right-2 top-2" />
           <Cross className="bottom-2 left-2" />
@@ -1072,6 +1070,15 @@ export function FileWorkbench(props: FileWorkbenchProps) {
               <img
                 src={previewUrl}
                 alt={`Preview of ${report.file_name}`}
+                width={extras?.width ?? undefined}
+                height={extras?.height ?? undefined}
+                loading="lazy"
+                decoding="async"
+                style={
+                  extras?.width && extras?.height
+                    ? { aspectRatio: `${extras.width} / ${extras.height}` }
+                    : undefined
+                }
                 className="max-h-[340px] w-full rounded-xl object-contain"
               />
               <figcaption className="mt-3 flex flex-wrap justify-between gap-2 border-t border-[var(--line)] pt-3 font-mono-d text-[10.5px] uppercase tracking-[0.14em] text-[var(--ink-2)]">

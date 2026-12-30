@@ -1,10 +1,90 @@
-import { useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { Cross, GlideTabs, PageHero } from "../components/EditorialUI";
 import { SIGNATURES, type Sig } from "../lib/signaturesData";
+import { buildSignatureIndex, filterSignatures, splitHighlightSegments } from "../lib/signatureSearch";
+
+const CATS = ["All", "Image", "Document", "Archive", "Audio", "Video", "Text/Data"] as const;
+const CAT_OPTIONS = CATS.map((c) => ({ id: c, label: c }));
+
+function HighlightText({ text, query }: { text: string; query: string }) {
+  if (!query) return <>{text}</>;
+  const segments = splitHighlightSegments(text, query);
+  if (segments.length === 1 && !segments[0]?.match) return <>{text}</>;
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.match ? (
+          <mark key={idx} className="rounded bg-[var(--tint-accent)] px-0.5 text-inherit">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={idx}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+const SignatureRow = memo(function SignatureRow({
+  sig,
+  index,
+  selected,
+  highlightQuery,
+  onSelect,
+}: {
+  sig: Sig;
+  index: number;
+  selected: boolean;
+  highlightQuery: string;
+  onSelect: (sig: Sig, origin: string) => void;
+}) {
+  return (
+    <tr
+      tabIndex={0}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onSelect(sig, `${((e.clientX - r.left) / Math.max(1, r.width)) * 100}% 0%`);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(sig, "50% 0%");
+        }
+      }}
+      className={`row-invert cursor-pointer border-b border-[var(--line)] last:border-b-0 ${
+        selected ? "bg-[var(--paper-2)]" : ""
+      }`}
+    >
+      <td className="px-4 py-3.5 font-mono-d text-[11px] text-[var(--accent-ink)]">
+        {String(index + 1).padStart(2, "0")}
+      </td>
+      <td className="font-serif-d px-4 py-3.5 text-[18px] font-bold">
+        <HighlightText text={sig.type} query={highlightQuery} />
+      </td>
+      <td className="px-4 py-3.5">
+        <span
+          className={`inline-block rounded-full border px-2.5 py-0.5 font-mono-d text-[10px] font-bold uppercase tracking-wider ${
+            sig.supported
+              ? "border-[var(--good)] bg-[var(--tint-good)] text-[var(--good)]"
+              : "border-[var(--line-strong)] bg-[var(--paper-2)] text-[var(--ink-3)]"
+          }`}
+        >
+          {sig.supported ? "Inspect + Clean" : "Reference"}
+        </span>
+      </td>
+      <td className="px-4 py-3.5 font-mono-d text-[12.5px]">
+        <HighlightText text={sig.ext} query={highlightQuery} />
+      </td>
+      <td className="px-4 py-3.5 font-mono-d text-[12px] tracking-wide">
+        <HighlightText text={sig.magic} query={highlightQuery} />
+      </td>
+      <td className="px-4 py-3.5 font-mono-d text-[11px] uppercase tracking-wider">{sig.cat}</td>
+    </tr>
+  );
+});
 
 export function ReferencePage({ embedded = false }: { embedded?: boolean } = {}) {
-  const cats = ["All", "Image", "Document", "Archive", "Audio", "Video", "Text/Data"];
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("All");
   const [selected, setSelected] = useState<Sig | null>(null);
@@ -12,11 +92,22 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
   const [detailOrigin, setDetailOrigin] = useState("50% 0%");
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const rows = SIGNATURES.filter(
-    (s) =>
-      (cat === "All" || s.cat === cat) &&
-      (!q.trim() || `${s.type} ${s.ext} ${s.mime} ${s.magic}`.toLowerCase().includes(q.trim().toLowerCase())),
+  // Precompute lowercase searchable text once — zero string allocation or RegExp per keystroke.
+  const indexedSignatures = useMemo(() => buildSignatureIndex(SIGNATURES), []);
+  const deferredQuery = useDeferredValue(q);
+  const trimmedQuery = deferredQuery.trim();
+
+  const rows = useMemo(
+    () => filterSignatures(indexedSignatures, deferredQuery, cat),
+    [indexedSignatures, deferredQuery, cat],
   );
+
+  const handleSelectRow = useCallback((sig: Sig, origin: string) => {
+    setDetailOrigin(origin);
+    setSelected((prev) => (prev?.type === sig.type ? null : sig));
+  }, []);
+
+  const isSettled = deferredQuery === q;
 
   return (
     <div>
@@ -42,7 +133,7 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
           >
             <Search
               aria-hidden="true"
-              className={`pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-300 ${
+              className={`pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 transition-[transform,color] duration-300 ${
                 focused ? "translate-x-0.5 scale-110 text-[var(--vermilion)]" : "text-[var(--ink-3)]"
               }`}
             />
@@ -95,7 +186,9 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
                     }}
                     className="flex w-full items-baseline justify-between gap-4 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[var(--paper-2)]"
                   >
-                    <span className="text-[14px] font-semibold">{s.type}</span>
+                    <span className="text-[14px] font-semibold">
+                      <HighlightText text={s.type} query={trimmedQuery} />
+                    </span>
                     <span className="shrink-0 font-mono-d text-[11px] text-[var(--ink-3)]">
                       {s.ext} · {s.magic}
                     </span>
@@ -109,13 +202,17 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
           </div>
           <GlideTabs
             ariaLabel="Filter by category"
-            options={cats.map((c) => ({ id: c, label: c }))}
+            options={CAT_OPTIONS}
             value={cat}
             onChange={setCat}
             btnClassName="px-3.5 py-2 text-[12.5px]"
           />
           <span className="ml-auto font-mono-d text-[11px] uppercase tracking-wider text-[var(--ink-3)]">
             {rows.length} of {SIGNATURES.length} types
+          </span>
+          {/* Polite screen-reader status announced only when query settles and input isn't actively mid-stroke */}
+          <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {isSettled && !focused ? `${rows.length} of ${SIGNATURES.length} signatures shown` : ""}
           </span>
         </div>
 
@@ -145,7 +242,7 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
           </div>
         )}
 
-        <div data-fountain-item className="mt-8 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
+        <div data-fountain-item className="table-frame mt-8 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
           <table className="w-full min-w-[700px] border-collapse text-left">
             <thead>
               <tr className="bg-[var(--dark)] font-mono-d text-[10px] uppercase tracking-[0.2em] text-[var(--cream)]">
@@ -159,36 +256,14 @@ export function ReferencePage({ embedded = false }: { embedded?: boolean } = {})
             </thead>
             <tbody>
               {rows.map((s, i) => (
-                <tr
+                <SignatureRow
                   key={s.type}
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setDetailOrigin(`${((e.clientX - r.left) / Math.max(1, r.width)) * 100}% 0%`);
-                    setSelected(selected?.type === s.type ? null : s);
-                  }}
-                  className={`row-invert row-in cursor-pointer border-b border-[var(--line)] last:border-b-0 ${
-                    selected?.type === s.type ? "bg-[var(--paper-2)]" : ""
-                  }`}
-                >
-                  <td className="px-4 py-3.5 font-mono-d text-[11px] text-[var(--accent-ink)]">
-                    {String(i + 1).padStart(2, "0")}
-                  </td>
-                  <td className="font-serif-d px-4 py-3.5 text-[18px] font-bold">{s.type}</td>
-                  <td className="px-4 py-3.5">
-                    <span
-                      className={`inline-block rounded-full border px-2.5 py-0.5 font-mono-d text-[10px] font-bold uppercase tracking-wider ${
-                        s.supported
-                          ? "border-[var(--good)] bg-[var(--tint-good)] text-[var(--good)]"
-                          : "border-[var(--line-strong)] bg-[var(--paper-2)] text-[var(--ink-3)]"
-                      }`}
-                    >
-                      {s.supported ? "Inspect + Clean" : "Reference"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3.5 font-mono-d text-[12.5px]">{s.ext}</td>
-                  <td className="px-4 py-3.5 font-mono-d text-[12px] tracking-wide">{s.magic}</td>
-                  <td className="px-4 py-3.5 font-mono-d text-[11px] uppercase tracking-wider">{s.cat}</td>
-                </tr>
+                  sig={s}
+                  index={i}
+                  selected={selected?.type === s.type}
+                  highlightQuery={trimmedQuery}
+                  onSelect={handleSelectRow}
+                />
               ))}
               {rows.length === 0 && (
                 <tr>

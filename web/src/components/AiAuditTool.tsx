@@ -241,7 +241,7 @@ export function AiAuditTool({
         </Label>
       </label>
       <div className="relative">
-        {busy && <span className="scan-line absolute left-0 z-10 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />}
+        {busy && <span className="scan-line z-10" aria-hidden="true" />}
         <textarea
           id="metscar-ai-text"
           data-testid="ai-text-input"
@@ -377,8 +377,8 @@ export function AiAuditTool({
                   </div>
                   <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]" aria-hidden="true">
                     <div
-                      className="h-full rounded-full bg-[var(--vermilion)] transition-[width] duration-300"
-                      style={{ width: `${activeReport.flagged_word_pct}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[var(--vermilion)] transition-transform duration-300"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, activeReport.flagged_word_pct / 100))})` }}
                     />
                   </div>
                   <p className="mt-1.5 text-[11.5px] text-[var(--ink-2)]">
@@ -398,8 +398,8 @@ export function AiAuditTool({
                   </div>
                   <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]" aria-hidden="true">
                     <div
-                      className="h-full rounded-full bg-[var(--ink)] transition-[width] duration-300"
-                      style={{ width: `${activeReport.flagged_sentence_pct}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[var(--ink)] transition-transform duration-300"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, activeReport.flagged_sentence_pct / 100))})` }}
                     />
                   </div>
                   <p className="mt-1.5 text-[11.5px] text-[var(--ink-2)]">

@@ -66,9 +66,7 @@ export function HomeDropzoneCard({
             : "border-dashed border-[var(--line-strong)] bg-[var(--surface)]"
         }`}
       >
-        {(dragging || busy) && (
-          <span className="scan-line absolute left-0 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />
-        )}
+        {(dragging || busy) && <span className="scan-line" aria-hidden="true" />}
         <Cross className="left-2 top-2" />
         <Cross className="right-2 top-2" />
         <Cross className="bottom-2 left-2" />

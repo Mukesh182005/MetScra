@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUpRight, Check, Menu, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { Faq, Label } from "./components/EditorialUI";
@@ -118,7 +118,10 @@ function AppShell({
   const [engineError, setEngineError] = useState("");
   const navTrackRef = useRef<HTMLElement>(null);
   const navBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const navBarRef = useRef<HTMLSpanElement>(null);
   const [navBar, setNavBar] = useState({ left: 0, width: 0, visible: false });
+  const prevNavBarRef = useRef({ left: 0, width: 0, visible: false });
+  const navBarAnimRef = useRef<Animation | null>(null);
 
   const [current, setCurrent] = useState<Scan | null>(null);
   const [recent, setRecent] = useState<Scan[]>([]);
@@ -202,8 +205,10 @@ function AppShell({
   const [exportMsg, setExportMsg] = useState("");
   const [homeFaq, setHomeFaq] = useState(-1);
   const parallaxSectionRef = useRef<HTMLElement | null>(null);
+  const parallaxRectRef = useRef<DOMRect | null>(null);
   const parallaxRafRef = useRef<number | null>(null);
   const parallaxTargetRef = useRef({ x: 0, y: 0 });
+  const parallaxEnabledRef = useRef(false);
   const [menuOrigin, setMenuOrigin] = useState("calc(100% - 56px) 44px");
   const [boot, setBoot] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [bootGone, setBootGone] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -218,9 +223,26 @@ function AppShell({
     }
   }, [page, prewarmEngine]);
 
-  // Cancel any pending rAF parallax write on unmount.
+  // Keep parallax media-query check and cached hero rect synced without per-mousemove DOM reads.
   useEffect(() => {
+    const fineMq = window.matchMedia("(pointer: fine)");
+    const reduceMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncEnabled = () => {
+      parallaxEnabledRef.current = fineMq.matches && !reduceMq.matches;
+    };
+    const clearRect = () => {
+      parallaxRectRef.current = null;
+    };
+    syncEnabled();
+    fineMq.addEventListener?.("change", syncEnabled);
+    reduceMq.addEventListener?.("change", syncEnabled);
+    window.addEventListener("scroll", clearRect, { passive: true });
+    window.addEventListener("resize", clearRect, { passive: true });
     return () => {
+      fineMq.removeEventListener?.("change", syncEnabled);
+      reduceMq.removeEventListener?.("change", syncEnabled);
+      window.removeEventListener("scroll", clearRect);
+      window.removeEventListener("resize", clearRect);
       if (parallaxRafRef.current !== null) {
         cancelAnimationFrame(parallaxRafRef.current);
         parallaxRafRef.current = null;
@@ -243,9 +265,12 @@ function AppShell({
 
   const handleParallaxMove = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
-      if (!window.matchMedia("(pointer: fine)").matches) return;
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const r = e.currentTarget.getBoundingClientRect();
+      if (!parallaxEnabledRef.current) return;
+      let r = parallaxRectRef.current;
+      if (!r) {
+        r = e.currentTarget.getBoundingClientRect();
+        parallaxRectRef.current = r;
+      }
       if (r.width <= 0 || r.height <= 0) return;
       scheduleParallaxUpdate((e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5);
     },
@@ -253,6 +278,7 @@ function AppShell({
   );
 
   const handleParallaxLeave = useCallback(() => {
+    parallaxRectRef.current = null;
     scheduleParallaxUpdate(0, 0);
   }, [scheduleParallaxUpdate]);
 
@@ -291,20 +317,81 @@ function AppShell({
     };
   }, [measureNavBar]);
 
-  /* Liquid Buttons + Magnetic Button + Velocity Tilt (fine pointer only) */
+  // FLIP compositor glide for the header underline: transform-only (zero per-frame left/width layout)
+  useLayoutEffect(() => {
+    const prev = prevNavBarRef.current;
+    prevNavBarRef.current = navBar;
+    const el = navBarRef.current;
+    if (!el || !prev.visible || !navBar.visible || prev.width <= 0 || navBar.width <= 0) return;
+    if (prev.left === navBar.left && prev.width === navBar.width) return;
+    if (typeof el.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+
+    if (navBarAnimRef.current) {
+      try {
+        navBarAnimRef.current.cancel();
+      } catch {
+        // Ignore
+      }
+      navBarAnimRef.current = null;
+    }
+
+    const startScaleX = prev.width / navBar.width;
+    el.style.willChange = "transform";
+    const anim = el.animate(
+      [
+        { transform: `translate3d(${prev.left}px, 0, 0) scaleX(${startScaleX.toFixed(4)})` },
+        { transform: `translate3d(${navBar.left}px, 0, 0) scaleX(1)` },
+      ],
+      {
+        duration: 360,
+        easing: "cubic-bezier(0.34, 1.22, 0.4, 1)",
+        fill: "none",
+      },
+    );
+    navBarAnimRef.current = anim;
+    void anim.finished
+      .catch(() => {
+        // Interrupted by rapid route switch
+      })
+      .finally(() => {
+        if (navBarAnimRef.current === anim) {
+          navBarAnimRef.current = null;
+          el.style.willChange = "";
+        }
+      });
+  }, [navBar]);
+
+  /* Liquid Buttons + Magnetic Button + Velocity Tilt (fine pointer only, rAF-coalesced + rect-cached) */
   useEffect(() => {
     if (!window.matchMedia("(pointer: fine)").matches) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const clamp = (v: number, m: number) => Math.max(-m, Math.min(m, v));
     const track = new WeakMap<HTMLElement, { x: number; y: number; t: number; boost: number }>();
+    let rectCache = new WeakMap<HTMLElement, DOMRect>();
     let lastMag: HTMLElement | null = null;
     let lastTilt: HTMLElement | null = null;
+    let rafId: number | null = null;
+    let pendingMove: { target: Element | null; x: number; y: number } | null = null;
+
+    const clearRectCache = () => {
+      rectCache = new WeakMap<HTMLElement, DOMRect>();
+    };
+
+    const getRestingRect = (el: HTMLElement): DOMRect => {
+      const cached = rectCache.get(el);
+      if (cached) return cached;
+      const r = el.getBoundingClientRect();
+      rectCache.set(el, r);
+      return r;
+    };
 
     const resetMag = (el: HTMLElement | null) => {
       if (!el) return;
       el.style.transform = "";
       const svg = el.querySelector("svg") as HTMLElement | null;
       if (svg) svg.style.transform = "";
+      rectCache.delete(el);
     };
     const resetTilt = (el: HTMLElement | null) => {
       if (!el) return;
@@ -314,66 +401,90 @@ function AppShell({
       el.style.setProperty("--sheen", "0");
       const inner = el.querySelector(".spec-scale") as HTMLElement | null;
       if (inner) inner.style.transform = "";
+      rectCache.delete(el);
     };
-    const setLiquid = (e: PointerEvent) => {
-      const target = e.target instanceof Element ? e.target : null;
-      const el = target?.closest?.(".btn-fill") as HTMLElement | null;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      el.style.setProperty("--lx", `${e.clientX - r.left}px`);
-      el.style.setProperty("--ly", `${e.clientY - r.top}px`);
-    };
-    const onMove = (e: PointerEvent) => {
-      setLiquid(e);
-      const target = e.target instanceof Element ? e.target : null;
+
+    const flushMove = (now: number) => {
+      rafId = null;
+      const move = pendingMove;
+      if (!move) return;
+      pendingMove = null;
+
+      const { target, x, y } = move;
+      const btn = target?.closest?.(".btn-fill") as HTMLElement | null;
       const mag = target?.closest?.("[data-magnetic]") as HTMLElement | null;
+      const tilt = target?.closest?.(".lift") as HTMLElement | null;
+
+      // Phase 1: Batch ALL bounding-box reads before any style writes (zero layout thrash)
+      const btnRect = btn ? getRestingRect(btn) : null;
+      const magRect = mag ? getRestingRect(mag) : null;
+      const tiltRect = tilt ? getRestingRect(tilt) : null;
+
+      // Phase 2: Apply ALL style writes together (center-relative --lx/--ly drives compositor translate3d, never left/top layout)
+      if (btn && btnRect) {
+        btn.style.setProperty("--lx", `${(x - (btnRect.left + btnRect.width / 2)).toFixed(1)}px`);
+        btn.style.setProperty("--ly", `${(y - (btnRect.top + btnRect.height / 2)).toFixed(1)}px`);
+      }
+
       if (mag !== lastMag) {
         resetMag(lastMag);
         lastMag = mag;
       }
-      if (mag) {
-        const r = mag.getBoundingClientRect();
-        const dx = e.clientX - (r.left + r.width / 2);
-        const dy = e.clientY - (r.top + r.height / 2);
-        mag.style.transform = `translate(${clamp(dx * 0.16, 5)}px, ${clamp(dy * 0.22, 4)}px)`;
+      if (mag && magRect) {
+        const dx = x - (magRect.left + magRect.width / 2);
+        const dy = y - (magRect.top + magRect.height / 2);
+        mag.style.transform = `translate3d(${clamp(dx * 0.16, 5).toFixed(2)}px, ${clamp(dy * 0.22, 4).toFixed(2)}px, 0)`;
         const svg = mag.querySelector("svg") as HTMLElement | null;
-        if (svg) svg.style.transform = `translate(${clamp(dx * 0.05, 3) + 2}px, ${clamp(dy * 0.05, 2) - 2}px)`;
+        if (svg) {
+          svg.style.transform = `translate3d(${(clamp(dx * 0.05, 3) + 2).toFixed(2)}px, ${(clamp(dy * 0.05, 2) - 2).toFixed(2)}px, 0)`;
+        }
       }
-      const tilt = target?.closest?.(".lift") as HTMLElement | null;
+
       if (tilt !== lastTilt) {
         resetTilt(lastTilt);
         lastTilt = tilt;
       }
-      if (tilt) {
-        const r = tilt.getBoundingClientRect();
-        const px = (e.clientX - r.left) / Math.max(1, r.width);
-        const py = (e.clientY - r.top) / Math.max(1, r.height);
-        const now = performance.now();
+      if (tilt && tiltRect) {
+        const px = (x - tiltRect.left) / Math.max(1, tiltRect.width);
+        const py = (y - tiltRect.top) / Math.max(1, tiltRect.height);
         const prev = track.get(tilt);
         let boost = 0;
         if (prev) {
           const dt = Math.max(16, now - prev.t);
-          const vel = Math.hypot(e.clientX - prev.x, e.clientY - prev.y) / dt;
+          const vel = Math.hypot(x - prev.x, y - prev.y) / dt;
           boost = prev.boost * 0.6 + Math.min(vel * 0.35, 0.7) * 0.4;
         }
-        track.set(tilt, { x: e.clientX, y: e.clientY, t: now, boost });
+        track.set(tilt, { x, y, t: now, boost });
         const k = 1 + boost;
         const ry = clamp((px - 0.5) * 8 * k, 5);
         const rx = clamp((0.5 - py) * 8 * k, 5);
         tilt.style.transitionDuration = "140ms";
         tilt.style.transitionDelay = "0ms";
         tilt.style.transform = `perspective(900px) translateY(-4px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
-        tilt.style.setProperty("--mx", `${px * 100}%`);
-        tilt.style.setProperty("--my", `${py * 100}%`);
+        tilt.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+        tilt.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
         tilt.style.setProperty("--sheen", "1");
         const inner = tilt.querySelector(".spec-scale") as HTMLElement | null;
         if (inner) {
-          inner.style.transform = `translate(${((0.5 - px) * 7).toFixed(1)}px, ${((0.5 - py) * 7).toFixed(1)}px) scale(1.02)`;
+          inner.style.transform = `translate3d(${((0.5 - px) * 7).toFixed(1)}px, ${((0.5 - py) * 7).toFixed(1)}px, 0) scale(1.02)`;
         }
       }
     };
+
+    const onMove = (e: PointerEvent) => {
+      pendingMove = { target: e.target instanceof Element ? e.target : null, x: e.clientX, y: e.clientY };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushMove);
+      }
+    };
     const onOut = (e: PointerEvent) => {
-      setLiquid(e);
+      const target = e.target instanceof Element ? e.target : null;
+      const btn = target?.closest?.(".btn-fill") as HTMLElement | null;
+      if (btn) {
+        const r = getRestingRect(btn);
+        btn.style.setProperty("--lx", `${(e.clientX - (r.left + r.width / 2)).toFixed(1)}px`);
+        btn.style.setProperty("--ly", `${(e.clientY - (r.top + r.height / 2)).toFixed(1)}px`);
+      }
       const rel = e.relatedTarget as Node | null;
       if (lastMag && !(rel && lastMag.contains(rel))) {
         resetMag(lastMag);
@@ -386,9 +497,14 @@ function AppShell({
     };
     document.addEventListener("pointermove", onMove, { passive: true });
     document.addEventListener("pointerout", onOut, { passive: true });
+    window.addEventListener("scroll", clearRectCache, { passive: true });
+    window.addEventListener("resize", clearRectCache, { passive: true });
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerout", onOut);
+      window.removeEventListener("scroll", clearRectCache);
+      window.removeEventListener("resize", clearRectCache);
       resetMag(lastMag);
       resetTilt(lastTilt);
     };
@@ -953,11 +1069,12 @@ function AppShell({
             aria-label="Primary"
           >
             <span
+              ref={navBarRef}
               aria-hidden="true"
               className="nav-glide-bar"
               style={{
-                left: navBar.left,
                 width: navBar.width,
+                transform: `translate3d(${navBar.left}px, 0, 0)`,
                 opacity: navBar.visible ? 1 : 0,
               }}
             />

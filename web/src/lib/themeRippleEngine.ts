@@ -33,7 +33,10 @@ import {
 
 export type RippleDirection = "expand" | "retreat";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+const WAVE_STEP = (Math.PI * 2) / WAVE_POINTS;
+const WAVE_THETA = Float64Array.from({ length: WAVE_POINTS }, (_, i) => i * WAVE_STEP);
+const WAVE_COS = Float64Array.from({ length: WAVE_POINTS }, (_, i) => Math.cos(i * WAVE_STEP));
+const WAVE_SIN = Float64Array.from({ length: WAVE_POINTS }, (_, i) => Math.sin(i * WAVE_STEP));
 
 type ViewTransitionLike = {
   ready: Promise<void>;
@@ -137,37 +140,42 @@ export function buildWavePolygon(
   const { baseR, amp, phase } = sampleWaveState(finalRadius, progress, direction);
 
   const pts: string[] = [];
-  const step = (Math.PI * 2) / WAVE_POINTS;
   for (let i = 0; i < WAVE_POINTS; i++) {
-    const theta = i * step;
-    const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * theta + phase));
-    const x = cx + r * Math.cos(theta);
-    const y = cy + r * Math.sin(theta);
+    const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * WAVE_THETA[i]! + phase));
+    const x = cx + r * WAVE_COS[i]!;
+    const y = cy + r * WAVE_SIN[i]!;
     pts.push(`${x.toFixed(1)}px ${y.toFixed(1)}px`);
   }
   return `polygon(${pts.join(", ")})`;
 }
 
-/** Build an SVG closed path `M ... L ... Z` for one wave edge ring. */
-function buildWaveSvgPath(
+/** Trace a closed wavy ring directly onto a 2D canvas (zero per-frame SVG DOM layout). */
+function strokeWaveRingCanvas(
+  ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   baseR: number,
   amp: number,
   phase: number,
-): string {
-  if (baseR <= 1) return "";
-  const parts: string[] = [];
-  const step = (Math.PI * 2) / WAVE_POINTS;
+  spec: WaveRingSpec,
+  alpha: number,
+): void {
+  if (baseR <= 1 || alpha <= 0.001) return;
+  ctx.beginPath();
   for (let i = 0; i < WAVE_POINTS; i++) {
-    const theta = i * step;
-    const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * theta + phase));
-    const x = cx + r * Math.cos(theta);
-    const y = cy + r * Math.sin(theta);
-    parts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+    const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * WAVE_THETA[i]! + phase));
+    const x = cx + r * WAVE_COS[i]!;
+    const y = cy + r * WAVE_SIN[i]!;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
   }
-  parts.push("Z");
-  return parts.join(" ");
+  ctx.closePath();
+  ctx.strokeStyle = spec.color;
+  ctx.lineWidth = spec.strokeWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.globalAlpha = alpha;
+  ctx.stroke();
 }
 
 /** Smooth ring opacity envelope: fades in softly at start and reaches 0 before completion. */
@@ -197,7 +205,7 @@ export class ThemeRippleController {
   private activeVT: ViewTransitionLike | null = null;
   private activeAnim: Animation | null = null;
   private rafId: number | null = null;
-  private svgEl: SVGSVGElement | null = null;
+  private canvasEl: HTMLCanvasElement | null = null;
   private fallbackOverlay: HTMLDivElement | null = null;
   private fallbackTimer: number | null = null;
 
@@ -247,9 +255,11 @@ export class ThemeRippleController {
       }
       this.activeVT = null;
     }
-    if (this.svgEl) {
-      this.svgEl.remove();
-      this.svgEl = null;
+    if (this.canvasEl) {
+      this.canvasEl.width = 0;
+      this.canvasEl.height = 0;
+      this.canvasEl.remove();
+      this.canvasEl = null;
     }
     if (this.fallbackOverlay) {
       this.fallbackOverlay.remove();
@@ -347,9 +357,9 @@ export class ThemeRippleController {
     // - "retreat" (Day -> Night): old(root) on top retreating finalRadius -> 0
     document.documentElement.dataset.themeRippling = direction;
 
-    // Mount the fixed full-viewport SVG wave rings inside the live document so they render
-    // at 60fps inside ::view-transition-new(root) (inside R for expand, outside R for retreat).
-    const { svg, paths } = this.mountRingSvg(ringSpecs);
+    // Mount a fixed full-viewport high-DPI canvas for the leading + trailing wave edge rings
+    // so they render at 60fps inside ::view-transition-new(root) with zero per-frame DOM layouts.
+    const ringCanvas = this.mountRingCanvas();
 
     let vt: ViewTransitionLike;
     try {
@@ -357,8 +367,8 @@ export class ThemeRippleController {
         applyTheme();
       });
     } catch {
-      svg.remove();
-      this.svgEl = null;
+      ringCanvas.canvas.remove();
+      this.canvasEl = null;
       delete document.documentElement.dataset.themeRippling;
       applyTheme();
       return;
@@ -383,7 +393,7 @@ export class ThemeRippleController {
           },
         );
         this.activeAnim = anim;
-        this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, paths, anim, myRun);
+        this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, ringCanvas, anim, myRun);
       })
       .catch(() => {
         if (this.runId === myRun) {
@@ -423,13 +433,13 @@ export class ThemeRippleController {
       this.fallbackOverlay = overlay;
       applyTheme();
 
-      const { paths } = this.mountRingSvg(ringSpecs);
+      const ringCanvas = this.mountRingCanvas();
       const anim = overlay.animate(
         { clipPath: keyframes },
         { duration: RIPPLE_DURATION, easing: "linear", fill: "forwards" },
       );
       this.activeAnim = anim;
-      this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, paths, anim, myRun);
+      this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, ringCanvas, anim, myRun);
       void anim.finished.finally(() => {
         if (this.runId === myRun) {
           this.cleanupDom(myRun);
@@ -443,7 +453,7 @@ export class ThemeRippleController {
     document.body.appendChild(overlay);
     this.fallbackOverlay = overlay;
 
-    const { paths } = this.mountRingSvg(ringSpecs);
+    const ringCanvas = this.mountRingCanvas();
 
     const anim = overlay.animate(
       { clipPath: keyframes },
@@ -454,7 +464,7 @@ export class ThemeRippleController {
       },
     );
     this.activeAnim = anim;
-    this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, paths, anim, myRun);
+    this.startRingLoop(direction, cx, cy, finalRadius, ringSpecs, ringCanvas, anim, myRun);
 
     this.fallbackTimer = window.setTimeout(() => {
       if (this.runId !== myRun) return;
@@ -471,34 +481,28 @@ export class ThemeRippleController {
     }, Math.round(RIPPLE_DURATION * 0.88));
   }
 
-  private mountRingSvg(specs: readonly WaveRingSpec[]): {
-    svg: SVGSVGElement;
-    paths: SVGPathElement[];
+  private mountRingCanvas(): {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D | null;
+    vw: number;
+    vh: number;
+    dpr: number;
   } {
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("class", "theme-ripple-rings");
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.className = "theme-ripple-rings";
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    svg.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
-    svg.setAttribute("width", String(vw));
-    svg.setAttribute("height", String(vh));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(vw * dpr);
+    canvas.height = Math.round(vh * dpr);
+    canvas.style.width = `${vw}px`;
+    canvas.style.height = `${vh}px`;
+    const ctx = canvas.getContext("2d");
 
-    const paths = specs.map((spec) => {
-      const path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", spec.color);
-      path.setAttribute("stroke-width", String(spec.strokeWidth));
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-      path.style.opacity = "0";
-      svg.appendChild(path);
-      return path;
-    });
-
-    document.body.appendChild(svg);
-    this.svgEl = svg;
-    return { svg, paths };
+    document.body.appendChild(canvas);
+    this.canvasEl = canvas;
+    return { canvas, ctx, vw, vh, dpr };
   }
 
   private startRingLoop(
@@ -507,10 +511,12 @@ export class ThemeRippleController {
     cy: number,
     finalRadius: number,
     specs: readonly WaveRingSpec[],
-    paths: SVGPathElement[],
+    ringCanvas: { ctx: CanvasRenderingContext2D | null; vw: number; vh: number; dpr: number },
     anim: Animation,
     myRun: number,
   ): void {
+    const { ctx, vw, vh, dpr } = ringCanvas;
+    if (!ctx) return;
     const start = performance.now();
 
     const tick = (now: number) => {
@@ -520,31 +526,33 @@ export class ThemeRippleController {
       const { baseR, amp, phase } = sampleWaveState(finalRadius, rawT, direction);
       const env = ringEnvelope(rawT);
 
-      for (let i = 0; i < specs.length; i++) {
-        const spec = specs[i];
-        const path = paths[i];
-        if (!spec || !path) continue;
-        const ringR = baseR + spec.radiusOffset;
-        if (env <= 0.001 || ringR <= 2) {
-          path.style.opacity = "0";
-          continue;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+
+      if (env > 0.001) {
+        for (let i = 0; i < specs.length; i++) {
+          const spec = specs[i];
+          if (!spec) continue;
+          const ringR = baseR + spec.radiusOffset;
+          if (ringR <= 2) continue;
+          strokeWaveRingCanvas(
+            ctx,
+            cx,
+            cy,
+            ringR,
+            amp * spec.amplitudeScale,
+            phase + spec.phaseOffset,
+            spec,
+            spec.opacity * env,
+          );
         }
-        const d = buildWaveSvgPath(
-          cx,
-          cy,
-          ringR,
-          amp * spec.amplitudeScale,
-          phase + spec.phaseOffset,
-        );
-        path.setAttribute("d", d);
-        path.style.opacity = (spec.opacity * env).toFixed(3);
+        ctx.globalAlpha = 1;
       }
 
       if (rawT < 1) {
         this.rafId = requestAnimationFrame(tick);
       } else {
-        // Ensure all rings are strictly opacity 0 before removal
-        for (const p of paths) p.style.opacity = "0";
+        ctx.clearRect(0, 0, vw, vh);
         this.rafId = null;
       }
     };
@@ -568,10 +576,12 @@ export class ThemeRippleController {
       this.activeAnim = null;
     }
     this.clearStaleViewTransitionAnims();
-    if (this.svgEl) {
-      this.svgEl.style.opacity = "0";
-      this.svgEl.remove();
-      this.svgEl = null;
+    if (this.canvasEl) {
+      this.canvasEl.style.opacity = "0";
+      this.canvasEl.width = 0;
+      this.canvasEl.height = 0;
+      this.canvasEl.remove();
+      this.canvasEl = null;
     }
     if (this.fallbackOverlay) {
       this.fallbackOverlay.style.opacity = "0";

@@ -86,7 +86,7 @@ function CliCommandSection({ cmd }: { cmd: CliCommandDoc }) {
       </div>
       <h3 className="font-serif-d mt-4 text-[clamp(1.7rem,3.5vw,2.4rem)] font-bold leading-tight">{cmd.title}</h3>
       <p className="mt-3 max-w-[68ch] text-[14.5px] leading-[1.8] text-[var(--ink-2)]">{cmd.desc}</p>
-      <div className="mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
+      <div className="table-frame mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
         <table className="w-full min-w-[560px] border-collapse text-left">
           <thead>
             <tr className="bg-[var(--dark)] font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--cream)]">
@@ -245,7 +245,7 @@ export function EngineCliPage({ navigate, version }: { navigate: NavFn; version:
             </h2>
             <div
               data-fountain-item
-              className="mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]"
+              className="table-frame mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]"
             >
               <table className="w-full min-w-[540px] border-collapse text-left">
                 <thead>

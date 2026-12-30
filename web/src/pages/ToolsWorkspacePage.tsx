@@ -258,7 +258,7 @@ export function ToolsWorkspacePage({
                   data-testid={`tool-opt-${opt.id}`}
                   aria-pressed={selected}
                   onClick={() => onSelectOption(opt.id)}
-                  className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-all ${
+                  className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-[background-color,border-color,color,box-shadow] ${
                     selected
                       ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] shadow-[var(--shadow-soft)]"
                       : "border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)] hover:border-[var(--ink)]"

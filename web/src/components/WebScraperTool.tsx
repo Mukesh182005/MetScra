@@ -60,7 +60,7 @@ export function WebScraperTool({
         <Label>Page HTML source</Label>
       </label>
       <div className="relative">
-        {busy && <span className="scan-line absolute left-0 z-10 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />}
+        {busy && <span className="scan-line z-10" aria-hidden="true" />}
         <textarea
           id="metscar-html"
           rows={10}

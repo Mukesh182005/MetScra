@@ -797,3 +797,60 @@ test("all main routes load via clicks, direct hash URLs, keyboard focus, back/fo
 
   expect(consoleErrors).toEqual([]);
 });
+
+test("Signatures search supports fast typing, deleting, broad/narrow queries, highlighting, keyboard selection, and no-result state", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.goto("/#/docs", { waitUntil: "networkidle" });
+  await page.getByRole("tab", { name: /^Signatures$/i }).click();
+
+  const search = page.getByRole("searchbox", { name: /Search signatures/i });
+  await expect(search).toBeVisible();
+  await expect(page.locator("table tbody tr")).toHaveCount(18);
+
+  // Broad query ("a") -> 17 rows
+  await search.click();
+  await search.fill("a");
+  await expect(page.locator("table tbody tr")).toHaveCount(17);
+
+  // Fast character-by-character typing ("audio") -> 5 rows with highlighted text
+  await search.fill("");
+  await page.keyboard.type("audio");
+  await expect(page.locator("table tbody tr")).toHaveCount(5);
+  await expect(page.locator("table tbody tr").first()).toContainText("MP3 audio");
+  await expect(page.locator("table tbody mark").first()).toHaveText(/audio/i);
+
+  // Keyboard selection on a filtered row opens detail panel cleanly
+  await page.locator("table tbody tr").first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /Close detail/i })).toBeVisible();
+  await page.getByRole("button", { name: /Close detail/i }).click();
+
+  // Deleting back to empty restores all 18 rows
+  await search.click();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Backspace");
+  }
+  await expect(page.locator("table tbody tr")).toHaveCount(18);
+
+  // Magic-byte query ("89 50") -> 1 row (PNG image)
+  await search.fill("89 50");
+  await expect(page.locator("table tbody tr")).toHaveCount(1);
+  await expect(page.locator("table tbody tr").first()).toContainText("PNG image");
+
+  // No-result state
+  await search.fill("zzznomatch");
+  await expect(page.locator("table tbody")).toContainText("No signature matches that search.");
+
+  // Escape clears search and restores all 18 rows
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page.locator("table tbody tr")).toHaveCount(18);
+  expect(consoleErrors).toEqual([]);
+});

@@ -317,10 +317,11 @@ export class FountainController {
     this.emitOrganicWaveAndDots(source, theme, myRun, isMobile);
 
     // STEP 2: Collapse visible outgoing elements smoothly toward the clicked source button
+    // Batch all layout reads BEFORE any style writes to avoid forced synchronous layout per element.
     const outgoing = selectOutgoingItems(stage);
-    for (const el of outgoing) {
+    const outgoingMeasured = outgoing.map((el) => ({ el, r: el.getBoundingClientRect() }));
+    for (const { el, r } of outgoingMeasured) {
       this.rememberStyle(el);
-      const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       const rawDx = (source.x - cx) * C.collapsePullRatio;
@@ -394,26 +395,29 @@ export class FountainController {
     });
   }
 
-  private releaseOverflowAncestors(el: HTMLElement, stage: HTMLElement): void {
-    let cur = el.parentElement;
-    while (cur && cur !== stage && cur !== document.body) {
-      if (!this.savedOverflows.has(cur)) {
-        const cs = window.getComputedStyle(cur);
-        if (cs.overflow !== "visible" || cs.overflowX === "hidden" || cs.overflowY === "hidden") {
-          // Never relax root horizontal clipping or scroll-container tables
-          if (!cur.hasAttribute("data-safe-area-inset-root") && !cur.classList.contains("overflow-x-auto")) {
-            this.savedOverflows.set(cur, {
-              el: cur,
-              overflow: cur.style.overflow,
-              overflowX: cur.style.overflowX,
-              overflowY: cur.style.overflowY,
-            });
-            cur.style.overflow = "visible";
+  private collectOverflowAncestors(items: HTMLElement[], stage: HTMLElement): HTMLElement[] {
+    const visited = new Set<HTMLElement>();
+    const toRelease: HTMLElement[] = [];
+    for (const el of items) {
+      let cur = el.parentElement;
+      while (cur && cur !== stage && cur !== document.body) {
+        if (!visited.has(cur)) {
+          visited.add(cur);
+          if (
+            !this.savedOverflows.has(cur) &&
+            !cur.hasAttribute("data-safe-area-inset-root") &&
+            !cur.classList.contains("overflow-x-auto")
+          ) {
+            const cs = window.getComputedStyle(cur);
+            if (cs.overflow !== "visible" || cs.overflowX === "hidden" || cs.overflowY === "hidden") {
+              toRelease.push(cur);
+            }
           }
         }
+        cur = cur.parentElement;
       }
-      cur = cur.parentElement;
     }
+    return toRelease;
   }
 
   /** Step 1: Two subtle minimal concentric rings right on the clicked fountain nozzle. */
@@ -560,14 +564,16 @@ export class FountainController {
   private markVisibleReveals(container: HTMLElement): HTMLElement[] {
     const vh = window.innerHeight || 900;
     const instantEls: HTMLElement[] = [];
-    const reveals = container.querySelectorAll<HTMLElement>(".reveal:not(.is-in)");
-    reveals.forEach((el) => {
+    const reveals = Array.from(container.querySelectorAll<HTMLElement>(".reveal:not(.is-in)"));
+    // Batch all bounding-box reads before mutating class lists to avoid forced reflow per node.
+    const visible = reveals.filter((el) => {
       const r = el.getBoundingClientRect();
-      if (r.top < vh * 1.15 && r.bottom > -40) {
-        el.classList.add("fountain-instant", "is-in");
-        instantEls.push(el);
-      }
+      return r.top < vh * 1.15 && r.bottom > -40;
     });
+    for (const el of visible) {
+      el.classList.add("fountain-instant", "is-in");
+      instantEls.push(el);
+    }
     return instantEls;
   }
 
@@ -601,7 +607,7 @@ export class FountainController {
       });
     }
 
-    // Measure final natural positions BEFORE launching flights (layout is already reserved, zero shift)
+    // Measure final natural positions & computed styles BEFORE any DOM/style writes (zero read-after-write thrash)
     const measured = items.map((el) => {
       const rect = el.getBoundingClientRect();
       const cs = window.getComputedStyle(el);
@@ -609,8 +615,10 @@ export class FountainController {
         el,
         rect,
         borderRadius: cs.borderRadius || "12px",
+        isStatic: cs.position === "static",
       };
     });
+    const overflowAncestors = isMobile ? [] : this.collectOverflowAncestors(items, stage);
 
     const baseStagger = isMobile ? C.mobileStaggerMs : C.staggerMs;
     const maxSpread = isMobile ? C.mobileMaxTotalStaggerMs : C.maxTotalStaggerMs;
@@ -626,11 +634,22 @@ export class FountainController {
     const plans: FlightPlan[] = [];
     const flightPromises: Promise<void>[] = [];
 
-    measured.forEach(({ el, rect, borderRadius }, idx) => {
+    // Apply all overflow releases in a single write batch before inserting ghosts/launching flights
+    for (const cur of overflowAncestors) {
+      this.savedOverflows.set(cur, {
+        el: cur,
+        overflow: cur.style.overflow,
+        overflowX: cur.style.overflowX,
+        overflowY: cur.style.overflowY,
+      });
+      cur.style.overflow = "visible";
+    }
+
+    const ghostFragment = document.createDocumentFragment();
+    const ghostSpecs: { ghost: HTMLDivElement; duration: number; delay: number }[] = [];
+
+    measured.forEach(({ el, rect, borderRadius, isStatic }, idx) => {
       this.rememberStyle(el);
-      if (!isMobile) {
-        this.releaseOverflowAncestors(el, stage);
-      }
 
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -660,34 +679,17 @@ export class FountainController {
       ghost.style.width = `${rect.width}px`;
       ghost.style.height = `${rect.height}px`;
       ghost.style.borderRadius = borderRadius;
-      overlay.appendChild(ghost);
-
-      const ghostFadeOutAt = Math.max(140, Math.round(duration * C.ghostFadeEndFraction));
-      const ghostAnim = ghost.animate(
-        [
-          { opacity: 0, offset: 0 },
-          { opacity: 1, offset: 0.22 },
-          { opacity: 0.82, offset: 0.62 },
-          { opacity: 0, offset: 1 },
-        ],
-        {
-          duration: ghostFadeOutAt,
-          delay: Math.max(0, delay - 24),
-          easing: C.easing,
-          fill: "forwards",
-        },
-      );
-      this.activeAnimations.push(ghostAnim);
-      ghostAnim.onfinish = () => {
-        // Removed only after completely invisible (opacity: 0)
-        ghost.remove();
-      };
+      ghostFragment.appendChild(ghost);
+      ghostSpecs.push({
+        ghost,
+        duration: Math.max(140, Math.round(duration * C.ghostFadeEndFraction)),
+        delay: Math.max(0, delay - 24),
+      });
 
       // STEP 6: Parabolic Fountain Flight Animation (transform & opacity ONLY, pixel-identical end state)
       el.style.willChange = "transform, opacity";
       el.style.pointerEvents = "none";
-      const pos = window.getComputedStyle(el).position;
-      if (pos === "static") {
+      if (isStatic) {
         el.style.position = "relative";
       }
       el.style.zIndex = String(20 + Math.max(0, measured.length - idx));
@@ -755,6 +757,30 @@ export class FountainController {
         });
       flightPromises.push(done);
     });
+
+    // Append all ghost outlines in a single DOM mutation, then start their fade-out animations
+    overlay.appendChild(ghostFragment);
+    for (const { ghost, duration, delay } of ghostSpecs) {
+      const ghostAnim = ghost.animate(
+        [
+          { opacity: 0, offset: 0 },
+          { opacity: 1, offset: 0.22 },
+          { opacity: 0.82, offset: 0.62 },
+          { opacity: 0, offset: 1 },
+        ],
+        {
+          duration,
+          delay,
+          easing: C.easing,
+          fill: "forwards",
+        },
+      );
+      this.activeAnimations.push(ghostAnim);
+      ghostAnim.onfinish = () => {
+        // Removed only after completely invisible (opacity: 0)
+        ghost.remove();
+      };
+    }
 
     // All WAAPI animations are now holding keyframe 0 (opacity: 0 at source); safe to remove pending hide!
     stage.removeAttribute("data-fountain-pending");

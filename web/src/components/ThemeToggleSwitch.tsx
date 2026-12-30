@@ -65,6 +65,9 @@ export function ThemeToggleSwitch({
     const x30 = startX + (endX - startX) * 0.34;
     const x62 = startX + (endX - startX) * 0.68;
 
+    // Promote to compositor layer only during active S-curve travel, then release.
+    knob.style.willChange = "transform";
+
     const anim = knob.animate(
       [
         {
@@ -99,6 +102,7 @@ export function ThemeToggleSwitch({
       .finally(() => {
         if (knobAnimRef.current === anim) {
           knobAnimRef.current = null;
+          knob.style.willChange = "";
         }
       });
   }, [theme]);

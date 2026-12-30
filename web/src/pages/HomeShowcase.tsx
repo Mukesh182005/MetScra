@@ -398,18 +398,27 @@ export function Bento({ navigate }: { navigate: NavFn }) {
 
 export function Workflow() {
   const ref = useRef<HTMLDivElement>(null);
-  const [progress, setProgress] = useState(0);
+  const barRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const onScroll = () => {
+    let rafId: number | null = null;
+    const update = () => {
+      rafId = null;
       const el = ref.current;
-      if (!el) return;
+      const bar = barRef.current;
+      if (!el || !bar) return;
       const r = el.getBoundingClientRect();
-      const p = (window.innerHeight * 0.72 - r.top) / Math.max(1, r.height);
-      setProgress(Math.min(1, Math.max(0, p)));
+      const p = Math.min(1, Math.max(0, (window.innerHeight * 0.72 - r.top) / Math.max(1, r.height)));
+      bar.style.transform = `scaleY(${p.toFixed(4)})`;
     };
-    onScroll();
+    const onScroll = () => {
+      if (rafId === null) rafId = requestAnimationFrame(update);
+    };
+    update();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const steps = [
@@ -450,9 +459,10 @@ export function Workflow() {
           className="absolute left-0 top-2 hidden h-[calc(100%-16px)] w-px bg-[var(--line)] lg:block"
         />
         <span
+          ref={barRef}
           aria-hidden="true"
-          className="absolute left-0 top-2 hidden w-px bg-[var(--vermilion)] transition-[height] duration-150 lg:block"
-          style={{ height: `calc(${(progress * 100).toFixed(1)}% - 16px)` }}
+          className="absolute left-0 top-2 hidden h-[calc(100%-16px)] w-px origin-top bg-[var(--vermilion)] transition-transform duration-150 lg:block"
+          style={{ transform: "scaleY(0)" }}
         />
         {steps.map(([num, title, body], i) => (
           <article

@@ -173,12 +173,22 @@
 }
 
 @keyframes scanline {
-  0% { top: 0; opacity: 0; }
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
   8% { opacity: 1; }
   92% { opacity: 1; }
-  100% { top: calc(100% - 2px); opacity: 0; }
+  100% { transform: translate3d(0, calc(100% - 2px), 0); opacity: 0; }
 }
 .scan-line {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.scan-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-top: 2px solid var(--vermilion);
   animation: scanline 1.15s ease-in-out infinite;
 }
 
@@ -210,21 +220,20 @@
 .btn-fill::after {
   content: "";
   position: absolute;
-  left: var(--lx, 50%);
-  top: var(--ly, 50%);
+  left: 50%;
+  top: 50%;
   width: 260%;
   aspect-ratio: 1;
   background: var(--vermilion);
-  border-radius: 42% 58% 55% 45% / 48% 42% 58% 52%;
-  transform: translate(-50%, -50%) scale(0) rotate(0deg);
-  transition: transform var(--dur-slow) var(--ease), border-radius var(--dur-slow) var(--ease);
+  border-radius: 50%;
+  transform: translate3d(var(--lx, 0px), var(--ly, 0px), 0) translate(-50%, -50%) scale(0) rotate(0deg);
+  transition: transform var(--dur-slow) var(--ease);
   z-index: -1;
   pointer-events: none;
 }
 .btn-fill:hover::after,
 .btn-fill:focus-visible::after {
-  transform: translate(-50%, -50%) scale(1) rotate(28deg);
-  border-radius: 50%;
+  transform: translate3d(var(--lx, 0px), var(--ly, 0px), 0) translate(-50%, -50%) scale(1) rotate(28deg);
 }
 .btn-fill:hover {
   color: #ffffff !important;
@@ -350,19 +359,17 @@
   color: var(--ink-3);
 }
 
-/* Gliding vermilion underline across header navigation */
+/* Gliding vermilion underline across header navigation (FLIP transform-only via WAAPI) */
 .nav-glide-bar {
   position: absolute;
+  left: 0;
   bottom: -1px;
   height: 2px;
   border-radius: 999px;
   background: var(--vermilion);
+  transform-origin: left center;
   pointer-events: none;
-  transition:
-    left 360ms var(--ease-spring),
-    width 360ms var(--ease-spring),
-    opacity 200ms var(--ease);
-  will-change: left, width, opacity;
+  transition: opacity 200ms var(--ease);
 }
 
 /* Subtle sweep along header bottom edge during navigation */
@@ -489,28 +496,20 @@
 }
 .pill-indicator {
   position: absolute;
+  left: 0;
   top: 4px;
   bottom: 4px;
   border-radius: 999px;
   background: var(--ink);
-  transition:
-    left var(--dur-med) var(--ease-spring),
-    width var(--dur-med) var(--ease-spring),
-    opacity var(--dur-fast) var(--ease);
-  will-change: left, width, transform;
-}
-.pill-indicator.is-gliding {
-  animation: pillsquash var(--dur-med) var(--ease);
-}
-@keyframes pillsquash {
-  0% { transform: scaleX(0.9) scaleY(1.04); }
-  45% { transform: scaleX(1.07) scaleY(0.96); }
-  100% { transform: scaleX(1) scaleY(1); }
+  transform-origin: left center;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
 }
 
-div:has(> table) {
+.table-frame {
   border-radius: 20px;
   box-shadow: var(--shadow-soft);
+  contain: style;
 }
 figure {
   border-radius: 20px;
@@ -790,7 +789,6 @@ html[data-theme-rippling="retreat"] .theme-toggle {
   color: #F4F1EA;
   box-shadow: 0 2px 6px rgba(22, 21, 19, 0.28);
   transform: translate3d(0, 0, 0);
-  will-change: transform;
   transition:
     background 520ms var(--ease),
     color 520ms var(--ease),
@@ -849,11 +847,11 @@ html[data-theme-rippling="retreat"] .theme-toggle {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .header-sweep, .menu-in, .tab-panel, .toast-in, .float-drift, .float-drift-2, .scan-line, .blink { animation: none !important; }
+  .header-sweep, .menu-in, .tab-panel, .toast-in, .float-drift, .float-drift-2, .scan-line, .scan-line::after, .blink { animation: none !important; }
   .stagger > *, .menu-in nav > * { animation: none !important; }
   .reveal { opacity: 1; transform: none; transition: none; }
   .btn-fill::after, .nav-link::after, .nav-glide-bar, .lift, .lift .spec-scale, .pill-indicator { transition: none; }
-  .skel::after, .row-in, .origin-in, .dropdown-in, .guide-hero, .boot-line, .page-progress, .progress-fill, .pill-indicator.is-gliding { animation: none !important; }
+  .skel::after, .row-in, .origin-in, .dropdown-in, .guide-hero, .boot-line, .page-progress, .progress-fill { animation: none !important; }
   .search-expand, [data-magnetic], .theme-toggle, .theme-toggle-knob, .theme-knob-icon, .theme-wave-day, .theme-wave-night, .theme-day-marks, .theme-night-stars { transition: none !important; }
   .lift::after, [data-tilt]::after { display: none; }
   .lift:hover { transform: none; }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Loader2, Plus, TriangleAlert } from "lucide-react";
 import { copyText } from "../lib/editorial";
 
@@ -137,9 +137,10 @@ export function GlideTabs({
 }) {
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const trackRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
   const [ind, setInd] = useState({ left: 4, width: 0 });
-  const [gliding, setGliding] = useState(false);
-  const first = useRef(true);
+  const prevIndRef = useRef({ left: 4, width: 0 });
+  const pillAnimRef = useRef<Animation | null>(null);
 
   const measure = useCallback(() => {
     const idx = options.findIndex((o) => o.id === value);
@@ -165,15 +166,63 @@ export function GlideTabs({
     return () => ro.disconnect();
   }, [measure]);
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+  // FLIP compositor glide: transform-only (translate3d + scaleX/scaleY) preserving exact 320ms spring + squash
+  useLayoutEffect(() => {
+    const prev = prevIndRef.current;
+    prevIndRef.current = ind;
+    const el = pillRef.current;
+    if (!el || prev.width <= 0 || ind.width <= 0) return;
+    if (prev.left === ind.left && prev.width === ind.width) return;
+    if (typeof el.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+
+    if (pillAnimRef.current) {
+      try {
+        pillAnimRef.current.cancel();
+      } catch {
+        // Ignore
+      }
+      pillAnimRef.current = null;
     }
-    setGliding(true);
-    const t = setTimeout(() => setGliding(false), 340);
-    return () => clearTimeout(t);
-  }, [value]);
+
+    const startScaleX = prev.width / ind.width;
+    const midX = (prev.left + ind.left) / 2;
+    const midScaleX = ((prev.width + ind.width) / 2 / ind.width) * 1.05;
+
+    el.style.willChange = "transform";
+    const anim = el.animate(
+      [
+        {
+          transform: `translate3d(${prev.left}px, 0, 0) scaleX(${startScaleX.toFixed(4)}) scaleY(1.04)`,
+          offset: 0,
+        },
+        {
+          transform: `translate3d(${midX.toFixed(1)}px, 0, 0) scaleX(${midScaleX.toFixed(4)}) scaleY(0.96)`,
+          offset: 0.45,
+        },
+        {
+          transform: `translate3d(${ind.left}px, 0, 0) scaleX(1) scaleY(1)`,
+          offset: 1,
+        },
+      ],
+      {
+        duration: 320,
+        easing: "cubic-bezier(0.34, 1.22, 0.4, 1)",
+        fill: "none",
+      },
+    );
+    pillAnimRef.current = anim;
+    void anim.finished
+      .catch(() => {
+        // Interrupted by rapid tab switch
+      })
+      .finally(() => {
+        if (pillAnimRef.current === anim) {
+          pillAnimRef.current = null;
+          el.style.willChange = "";
+        }
+      });
+  }, [ind]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -200,11 +249,12 @@ export function GlideTabs({
       } ${trackClassName}`}
     >
       <span
+        ref={pillRef}
         aria-hidden="true"
-        className={`pill-indicator ${gliding ? "is-gliding" : ""}`}
+        className="pill-indicator"
         style={{
-          left: ind.left,
           width: ind.width,
+          transform: `translate3d(${ind.left}px, 0, 0)`,
           opacity: ind.width ? 1 : 0,
           background: dark ? "var(--cream)" : "var(--ink)",
         }}
@@ -336,7 +386,7 @@ export function ProgressButton({
 export function SkeletonReport() {
   return (
     <div role="status" aria-label="Analysing" className="relative overflow-hidden px-5 py-6">
-      <span className="scan-line absolute left-0 z-10 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />
+      <span className="scan-line z-10" aria-hidden="true" />
       <div className="flex items-end justify-between gap-4 border-b border-[var(--line)] pb-5">
         <div className="flex-1">
           <div className="skel h-3 w-24" />
@@ -357,7 +407,7 @@ export function SkeletonReport() {
 export function SkeletonPanel({ dark = false }: { dark?: boolean }) {
   return (
     <div role="status" aria-label="Analysing" className="relative mt-10 overflow-hidden">
-      <span className="scan-line absolute left-0 z-10 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />
+      <span className="scan-line z-10" aria-hidden="true" />
       <div className="skel h-3 w-28" />
       <div className="skel mt-4 h-11 w-3/5" />
       <div className="skel mt-4 h-4 w-4/5" />

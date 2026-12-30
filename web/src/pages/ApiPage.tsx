@@ -321,7 +321,7 @@ function ApiMethodBlock({ doc }: { doc: ApiMethodDoc }) {
       <h2 className="font-serif-d mt-4 text-[clamp(1.7rem,3.5vw,2.4rem)] font-bold leading-tight">{doc.title}</h2>
       <p className="mt-3 max-w-[68ch] text-[14.5px] leading-[1.8] text-[var(--ink-2)]">{doc.summary}</p>
 
-      <div className="mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
+      <div className="table-frame mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
         <table className="w-full min-w-[560px] border-collapse text-left">
           <thead>
             <tr className="bg-[var(--dark)] font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--cream)]">
@@ -505,7 +505,7 @@ export function ApiPage({ version }: { version: string }) {
               Complete index of every file in this repository that defines or exports programmatic APIs and typed
               schemas.
             </p>
-            <div data-fountain-item className="mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
+            <div data-fountain-item className="table-frame mt-7 overflow-x-auto border border-[var(--line-strong)] bg-[var(--surface)]">
               <table className="w-full min-w-[620px] border-collapse text-left">
                 <thead>
                   <tr className="bg-[var(--dark)] font-mono-d text-[10px] uppercase tracking-[0.18em] text-[var(--cream)]">
