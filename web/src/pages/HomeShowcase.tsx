@@ -26,7 +26,7 @@ import {
 } from "../lib/editorial";
 
 export function FormatStrip() {
-  const formats = ["JPEG", "PNG", "PDF", "DOCX", "TXT", "MP4", "MP3", "WAV", "FLAC", "OGG", "EXIF", "XMP", "HTML"];
+  const formats = ["JPEG", "PNG", "PDF", "DOCX", "TXT", "MP4", "MOV", "WEBM", "MP3", "M4A", "WAV", "FLAC", "OGG", "HTML"];
   return (
     <section aria-label="Formats and metadata structures MetScar supports" className="border-y border-[var(--line)] py-7">
       <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-3">

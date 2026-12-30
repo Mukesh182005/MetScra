@@ -22,7 +22,7 @@ const CLI_COMMANDS: CliCommandDoc[] = [
     title: "Inspect & X-Ray a file from the terminal",
     desc: "Detects file type strictly from content magic bytes, lists all metadata and hidden-layer risks sorted High → Low, computes SHA-256, and exits without touching the input file.",
     flags: [
-      ["FILE", "path", "required", "Input JPEG, PNG, PDF, DOCX or plain-text file (up to 50 MB)."],
+      ["FILE", "path", "required", "Input JPEG, PNG, PDF, DOCX, audio (MP3/M4A/WAV/FLAC/OGG), video (MP4/MOV/WebM/MKV), or plain-text file (up to 50 MB)."],
       ["--remove-joiners", "flag", "optional", "For plain text: also flag U+200C / U+200D joiners. Default off."],
       ["--json", "flag", "optional", "Print structured machine-readable output to stdout."],
     ],
@@ -630,17 +630,17 @@ export function HowItWorksPage({ navigate, embedded = false }: { navigate: NavFn
             [
               "01",
               "Detect by bytes",
-              "Identifies JPEG, PNG, PDF, DOCX and text strictly from content magic bytes and warns whenever the filename disagrees.",
+              "Identifies JPEG, PNG, PDF, DOCX, audio (MP3/M4A/WAV/FLAC/OGG), video (MP4/MOV/WebM/MKV), and text strictly from content magic bytes and warns whenever the filename disagrees.",
             ],
             [
               "02",
               "Full File X-Ray",
-              "Maps every segment, chunk, PDF object and ZIP entry — flagging GPS, author names, serials, thumbnails, trailing bytes, 3 Tr invisible text and hidden Word runs.",
+              "Maps every segment, chunk, PDF object, ZIP entry, audio tag, and video box — flagging GPS, author names, serials, thumbnails, trailing bytes, 3 Tr invisible text and hidden Word runs.",
             ],
             [
               "03",
-              "Clean a new copy",
-              "Strips metadata losslessly on JPEG/PNG (keeping ICC profiles & existing orientation), rewrites PDFs and DOCX archives with 1980-01-01 timestamps, and cleans only ticked items in text.",
+              "Clean or edit a copy",
+              "Strips metadata losslessly across images, audio, and video (with stco/co64 & EBML Void offset preservation), deep-sanitizes PDFs, cleans DOCX with 1980-01-01 timestamps, or writes opt-in edits to name.edited.ext.",
             ],
             [
               "04",
@@ -671,7 +671,7 @@ export function HowItWorksPage({ navigate, embedded = false }: { navigate: NavFn
             <Label>What MetScar does</Label>
             <ul className="mt-6 space-y-4">
               {[
-                "Inspects and maps JPEG, PNG, PDF, DOCX and plain-text files completely offline in Rust WebAssembly",
+                "Inspects, cleans, and edits 12 formats (JPEG, PNG, PDF, DOCX, MP3, M4A, WAV, FLAC, OGG, MP4/MOV/M4V, WebM/MKV, TXT) completely offline in Rust WebAssembly",
                 "Strips removable metadata into a fresh download named name.clean.ext without touching originals",
                 "Preserves ICC colour profiles, existing image orientation, and Kannada/Indic U+200C & U+200D text joiners",
                 "Refuses encrypted and digitally signed PDFs instead of breaking signatures",

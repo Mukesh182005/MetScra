@@ -186,6 +186,8 @@ let outcome = edit(&bytes, "photo.png", &patch);`,
     responseJson: `{
   "ai_score": 85,
   "humanizer_score": 81,
+  "flagged_word_pct": 92,
+  "flagged_sentence_pct": 71,
   "level": "high",
   "verdict": "Strong AI-humanized writing signals detected… (heuristic analysis, not proof).",
   "metrics": {
@@ -197,6 +199,8 @@ let outcome = edit(&bytes, "photo.png", &patch);`,
     "hidden_unicode_count": 1,
     "auto_cleanable_count": 8
   },
+  "category_counts": { "Contrastive Cadence": 3, "Humanizer Crutch": 5 },
+  "sentences": [{ "index": 0, "text": "Honestly, …", "flagged": true, "suggested_rewrite": "Most people …" }],
   "findings": [],
   "warnings": [],
   "errors": []
@@ -228,15 +232,20 @@ let report = audit_text(prose);`,
       ["options.remove_unicode", "boolean", "default true", "Replaces U+202F/U+00A0 and drops U+200B/mid-text BOM (keeps U+200C/U+200D)."],
       ["options.remove_chatbot_artifacts", "boolean", "default true", "Removes chatbot preambles/outros (Sure! Here's…, I hope this helps)."],
       ["options.strip_humanizer_crutches", "boolean", "default true", "Strips forced casual hooks (Honestly,, Here's the thing:, Sound familiar?)."],
-      ["options.replace_ai_phrases", "boolean", "default true", "Replaces AI clichés and filler phrases preserving letter case."],
+      ["options.rewrite_contrastive", "boolean", "default true", "Rewrites contrastive 'not just X, it's Y' and 'less about X and more about Y' pivots into direct plain prose."],
+      ["options.replace_ai_phrases", "boolean", "default true", "Replaces 95+ AI clichés and filler phrases preserving letter case."],
       ["options.ease_formatting", "boolean", "default true", "Softens excess em-dashes, bold-lead bullets, and emoji headers."],
     ],
     responseJson: `{
   "cleaned_text": "Most people get deep work completely wrong…",
-  "before": { "ai_score": 85, "humanizer_score": 81, "level": "high" },
-  "after": { "ai_score": 70, "humanizer_score": 66, "level": "high" },
+  "before": { "ai_score": 85, "humanizer_score": 81, "flagged_word_pct": 92, "level": "high" },
+  "after": { "ai_score": 32, "humanizer_score": 28, "flagged_word_pct": 18, "level": "moderate" },
   "changes": [
-    { "category": "Hidden LLM Unicode", "before": "U+202F / U+00A0…", "after": "Standard spaces / removed", "count": 1 }
+    { "category": "Contrastive Cadence", "before": "\\"not just X — it's Y\\" pivot", "after": "Direct statement", "count": 3 }
+  ],
+  "diff": [
+    { "kind": "removed", "text": "Honestly, " },
+    { "kind": "keep", "text": "most people get deep work…" }
   ]
 }`,
     examples: {
@@ -289,7 +298,7 @@ const API_FILES_INVENTORY: [string, string, string][] = [
   ["web/src/worker/protocol.ts", "Worker Message API", "Typed WorkerRequest & WorkerResponse RPC discriminated unions"],
   ["web/src/worker/engine.worker.ts", "Worker Runtime Bridge", "Loads metscar_wasm.js off-thread and dispatches all 6 API kinds"],
   ["web/src/worker/client.ts", "Browser Client API", "EngineClient class with 30s timeout protection and automatic worker crash respawn"],
-  ["web/src/generated/*.ts", "Generated TypeScript Types", "21 auto-generated ts-rs contract files synced directly from Rust models"],
+  ["web/src/generated/*.ts", "Generated TypeScript Types", "23 auto-generated ts-rs contract files synced directly from Rust models"],
 ];
 
 function ApiMethodBlock({ doc }: { doc: ApiMethodDoc }) {

@@ -3,4 +3,4 @@
 /**
  * Options controlling deterministic offline AI-pattern cleaning.
  */
-export type AiCleanOptions = { remove_unicode: boolean, remove_chatbot_artifacts: boolean, replace_ai_phrases: boolean, ease_formatting: boolean, strip_humanizer_crutches: boolean, };
+export type AiCleanOptions = { remove_unicode: boolean, remove_chatbot_artifacts: boolean, replace_ai_phrases: boolean, ease_formatting: boolean, strip_humanizer_crutches: boolean, rewrite_contrastive: boolean, };

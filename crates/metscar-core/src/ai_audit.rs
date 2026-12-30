@@ -5,7 +5,7 @@
 //! phrasing, and "over-humanization" fingerprints — heuristic signals only,
 //! never claiming cryptographic proof of authorship.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,28 @@ pub struct AiFinding {
     pub explanation: String,
 }
 
+/// Sentence-level audit entry powering interactive highlighted sentence maps & per-sentence rewrites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AiSentenceAudit {
+    pub index: u32,
+    pub text: String,
+    pub word_count: u32,
+    pub ai_signals: u32,
+    pub categories: Vec<String>,
+    pub flagged: bool,
+    pub suggested_rewrite: Option<String>,
+}
+
+/// Word-level before/after diff segment (rendered strictly as text nodes in UI).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AiDiffSegment {
+    /// `"keep"` | `"removed"` | `"added"`
+    pub kind: String,
+    pub text: String,
+}
+
 /// Quantitative style & cadence telemetry computed locally from the prose.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -67,12 +89,20 @@ pub struct AiStyleMetrics {
 pub struct AiAuditReport {
     pub ai_score: u32,
     pub humanizer_score: u32,
+    pub flagged_word_pct: u8,
+    pub flagged_sentence_pct: u8,
     pub level: AiSignalLevel,
     pub verdict: String,
     pub metrics: AiStyleMetrics,
+    pub category_counts: BTreeMap<String, u32>,
+    pub sentences: Vec<AiSentenceAudit>,
     pub findings: Vec<AiFinding>,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Options controlling deterministic offline AI-pattern cleaning.
@@ -80,11 +110,18 @@ pub struct AiAuditReport {
 #[serde(default)]
 #[ts(export)]
 pub struct AiCleanOptions {
+    #[serde(default = "default_true")]
     pub remove_unicode: bool,
+    #[serde(default = "default_true")]
     pub remove_chatbot_artifacts: bool,
+    #[serde(default = "default_true")]
     pub replace_ai_phrases: bool,
+    #[serde(default = "default_true")]
     pub ease_formatting: bool,
+    #[serde(default = "default_true")]
     pub strip_humanizer_crutches: bool,
+    #[serde(default = "default_true")]
+    pub rewrite_contrastive: bool,
 }
 
 impl Default for AiCleanOptions {
@@ -95,6 +132,7 @@ impl Default for AiCleanOptions {
             replace_ai_phrases: true,
             ease_formatting: true,
             strip_humanizer_crutches: true,
+            rewrite_contrastive: true,
         }
     }
 }
@@ -109,7 +147,7 @@ pub struct AiCleanChange {
     pub count: u32,
 }
 
-/// Result of cleaning text + mandatory second-pass re-audit.
+/// Result of cleaning text + mandatory second-pass re-audit + word-level diff.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AiCleanOutcome {
@@ -117,46 +155,93 @@ pub struct AiCleanOutcome {
     pub before: AiAuditReport,
     pub after: AiAuditReport,
     pub changes: Vec<AiCleanChange>,
+    pub diff: Vec<AiDiffSegment>,
 }
 
 const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024; // 2 MB cap for pasted prose
+const MAX_DIFF_TOKENS: usize = 650; // Caps LCS DP table safely (~420k cells max)
 
-/// 45+ deterministic plain-English replacements for classic AI phrasing & filler.
+/// 95+ deterministic plain-English replacements for classic AI phrasing, filler, and promotional tells.
+/// Ordered longer-phrases-first so compound AI clichés match before single words.
 const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
+    // Template openers
     ("in today's fast-paced world", "today", "Template Opener", Risk::High),
     ("in today's rapidly evolving landscape", "today", "Template Opener", Risk::High),
-    ("in today's digital age", "today", "Template Opener", Risk::High),
     ("in today's ever-evolving world", "today", "Template Opener", Risk::High),
+    ("in today's digital age", "today", "Template Opener", Risk::High),
     ("in the rapidly evolving", "in the changing", "Template Opener", Risk::High),
-    ("embark on a journey", "start", "Significance Inflation", Risk::High),
-    ("unlock the full potential", "make full use", "Promotional Fluff", Risk::High),
-    ("unlock the potential", "make better use", "Promotional Fluff", Risk::High),
-    ("navigate the complexities of", "handle", "AI Vocabulary", Risk::High),
-    ("navigate the complexities", "handle the details", "AI Vocabulary", Risk::High),
+    ("in an era of", "now that we have", "Template Opener", Risk::Medium),
+    ("at the forefront of", "leading", "Template Opener", Risk::Medium),
+    ("in light of the fact that", "because", "Filler Phrase", Risk::Medium),
     ("it is important to note that", "note that", "Filler Phrase", Risk::Medium),
     ("it is worth noting that", "note that", "Filler Phrase", Risk::Medium),
+    ("it is worth mentioning that", "note that", "Filler Phrase", Risk::Medium),
     ("due to the fact that", "because", "Filler Phrase", Risk::Medium),
-    ("in the realm of", "in", "AI Vocabulary", Risk::Medium),
-    ("a testament to", "a sign of", "Significance Inflation", Risk::High),
-    ("serves as a testament", "shows", "Significance Inflation", Risk::High),
-    ("tapestry of", "mix of", "AI Vocabulary", Risk::High),
-    ("a myriad of", "many", "AI Vocabulary", Risk::Medium),
+    ("for the purpose of", "to", "Filler Phrase", Risk::Low),
+    ("with the aim of", "to", "Filler Phrase", Risk::Low),
+    ("at this point in time", "now", "Filler Phrase", Risk::Medium),
+    ("on a daily basis", "daily", "Filler Phrase", Risk::Low),
     ("in order to", "to", "Filler Phrase", Risk::Low),
+    // Significance inflation & promotional clichés
+    ("unlock the full potential", "make full use", "Promotional Fluff", Risk::High),
+    ("unlock the potential", "make better use", "Promotional Fluff", Risk::High),
+    ("embark on a journey", "start", "Significance Inflation", Risk::High),
+    ("navigate the complexities of", "handle", "AI Vocabulary", Risk::High),
+    ("navigate the complexities", "handle the details", "AI Vocabulary", Risk::High),
+    ("play a crucial role in", "matter a lot for", "Significance Inflation", Risk::Medium),
+    ("plays a crucial role in", "matters a lot for", "Significance Inflation", Risk::Medium),
+    ("play a pivotal role in", "matter for", "Significance Inflation", Risk::Medium),
+    ("plays a pivotal role in", "matters for", "Significance Inflation", Risk::Medium),
+    ("pave the way for", "open the door to", "Significance Inflation", Risk::Medium),
+    ("serves as a testament", "shows", "Significance Inflation", Risk::High),
+    ("a testament to", "a sign of", "Significance Inflation", Risk::High),
+    ("a stark reminder", "a clear reminder", "Significance Inflation", Risk::Medium),
+    ("double-edged sword", "mixed blessing", "AI Vocabulary", Risk::Medium),
+    ("paradigm shift", "major change", "Significance Inflation", Risk::High),
+    ("actionable insights", "practical lessons", "Promotional Fluff", Risk::Medium),
+    ("deep dive into", "close look at", "AI Vocabulary", Risk::Medium),
+    ("deep dive", "close look", "AI Vocabulary", Risk::Medium),
+    ("a wide range of", "many", "Filler Phrase", Risk::Low),
+    ("a vast array of", "many", "Filler Phrase", Risk::Medium),
+    ("a plethora of", "many", "AI Vocabulary", Risk::High),
+    ("a myriad of", "many", "AI Vocabulary", Risk::Medium),
+    ("tapestry of", "mix of", "AI Vocabulary", Risk::High),
+    ("beacon of", "model of", "Significance Inflation", Risk::Medium),
+    ("in the realm of", "in", "AI Vocabulary", Risk::Medium),
+    ("has the potential to", "can", "Hedging", Risk::Low),
+    // Copula avoidance
     ("serves as", "is", "Copula Avoidance", Risk::Medium),
     ("stands as", "is", "Copula Avoidance", Risk::Medium),
-    ("delve into", "explore", "AI Vocabulary", Risk::High),
+    ("boasts a", "has a", "Copula Avoidance", Risk::Medium),
+    ("nestled in", "set in", "Copula Avoidance", Risk::Medium),
+    // Classic LLM verbs & adjectives
     ("delving into", "exploring", "AI Vocabulary", Risk::High),
     ("delves into", "explores", "AI Vocabulary", Risk::High),
+    ("delve into", "explore", "AI Vocabulary", Risk::High),
     ("delve", "look closely", "AI Vocabulary", Risk::High),
-    ("game-changer", "major shift", "Promotional Fluff", Risk::Medium),
+    ("revolutionizing", "changing", "Promotional Fluff", Risk::Medium),
+    ("revolutionize", "change", "Promotional Fluff", Risk::Medium),
+    ("supercharge", "speed up", "Promotional Fluff", Risk::Medium),
+    ("skyrocket", "jump", "Promotional Fluff", Risk::Medium),
     ("game-changing", "major", "Promotional Fluff", Risk::Medium),
+    ("game-changer", "major shift", "Promotional Fluff", Risk::Medium),
     ("cutting-edge", "modern", "Promotional Fluff", Risk::Medium),
     ("state-of-the-art", "modern", "Promotional Fluff", Risk::Medium),
     ("groundbreaking", "new", "Significance Inflation", Risk::Medium),
     ("transformative", "major", "Significance Inflation", Risk::Medium),
+    ("thought-provoking", "interesting", "Promotional Fluff", Risk::Medium),
     ("ever-evolving", "changing", "AI Vocabulary", Risk::Medium),
+    ("ever-changing", "shifting", "AI Vocabulary", Risk::Medium),
     ("rapidly evolving", "fast-changing", "AI Vocabulary", Risk::Medium),
     ("multifaceted", "complex", "AI Vocabulary", Risk::Medium),
+    ("indispensable", "essential", "Significance Inflation", Risk::Medium),
+    ("unprecedented", "new", "Significance Inflation", Risk::Medium),
+    ("unparalleled", "rare", "Promotional Fluff", Risk::Medium),
+    ("meticulously", "carefully", "AI Vocabulary", Risk::Medium),
+    ("meticulous", "careful", "AI Vocabulary", Risk::Medium),
+    ("intricate", "detailed", "AI Vocabulary", Risk::Medium),
+    ("nuanced", "subtle", "AI Vocabulary", Risk::Medium),
+    ("bespoke", "custom", "Promotional Fluff", Risk::Medium),
     ("paramount", "important", "Significance Inflation", Risk::Medium),
     ("pivotal", "key", "Significance Inflation", Risk::Medium),
     ("seamlessly", "smoothly", "Hollow Intensifier", Risk::Medium),
@@ -165,6 +250,9 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     ("comprehensive", "thorough", "Hollow Intensifier", Risk::Low),
     ("holistic", "complete", "AI Vocabulary", Risk::Medium),
     ("synergy", "teamwork", "AI Vocabulary", Risk::Medium),
+    ("cornerstone", "foundation", "Significance Inflation", Risk::Medium),
+    ("catalyst", "spark", "AI Vocabulary", Risk::Medium),
+    ("linchpin", "core piece", "AI Vocabulary", Risk::Medium),
     ("utilizing", "using", "AI Vocabulary", Risk::Medium),
     ("utilizes", "uses", "AI Vocabulary", Risk::Medium),
     ("utilize", "use", "AI Vocabulary", Risk::Medium),
@@ -172,6 +260,12 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     ("leveraging", "using", "AI Vocabulary", Risk::Medium),
     ("leverages", "uses", "AI Vocabulary", Risk::Medium),
     ("leverage", "use", "AI Vocabulary", Risk::Medium),
+    ("harnessing", "using", "AI Vocabulary", Risk::Medium),
+    ("harness", "use", "AI Vocabulary", Risk::Medium),
+    ("empowering", "helping", "Promotional Fluff", Risk::Medium),
+    ("empower", "help", "Promotional Fluff", Risk::Medium),
+    ("elevating", "improving", "Promotional Fluff", Risk::Medium),
+    ("elevate", "improve", "Promotional Fluff", Risk::Medium),
     ("fostering", "building", "AI Vocabulary", Risk::Medium),
     ("foster", "encourage", "AI Vocabulary", Risk::Medium),
     ("facilitate", "help", "AI Vocabulary", Risk::Low),
@@ -182,6 +276,7 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     ("underscore", "show", "AI Vocabulary", Risk::Medium),
     ("bolster", "strengthen", "AI Vocabulary", Risk::Low),
     ("myriad", "many", "AI Vocabulary", Risk::Medium),
+    // Stacked transitions
     ("furthermore,", "Also,", "Stacked Transitions", Risk::Medium),
     ("moreover,", "Also,", "Stacked Transitions", Risk::Medium),
     ("additionally,", "Also,", "Stacked Transitions", Risk::Low),
@@ -222,15 +317,32 @@ const CHATBOT_ARTIFACTS: &[&str] = &[
     r"(?im)^\s*(?:in conclusion|to sum up|in summary|all in all),\s*",
 ];
 
-/// Audit pasted text locally for direct AI patterns, AI-humanizer fingerprints, formatting tells, and hidden Unicode.
+#[derive(Debug, Clone)]
+struct SentenceSpan<'a> {
+    start: usize,
+    end: usize,
+    text: &'a str,
+    words: usize,
+}
+
+/// Audit pasted text locally for direct AI patterns, AI-humanizer fingerprints,
+/// formatting tells, hidden Unicode, percentage coverage, and sentence-level rewrites.
 pub fn audit_text(input: &str) -> AiAuditReport {
+    audit_text_inner(input, true)
+}
+
+fn audit_text_inner(input: &str, include_sentences: bool) -> AiAuditReport {
     if input.trim().is_empty() {
         return AiAuditReport {
             ai_score: 0,
             humanizer_score: 0,
+            flagged_word_pct: 0,
+            flagged_sentence_pct: 0,
             level: AiSignalLevel::Low,
             verdict: "Paste text to run an offline AI & humanizer pattern audit.".to_owned(),
             metrics: empty_metrics(),
+            category_counts: BTreeMap::new(),
+            sentences: Vec::new(),
             findings: Vec::new(),
             warnings: Vec::new(),
             errors: vec!["No text was provided to inspect.".to_owned()],
@@ -241,9 +353,13 @@ pub fn audit_text(input: &str) -> AiAuditReport {
         return AiAuditReport {
             ai_score: 0,
             humanizer_score: 0,
+            flagged_word_pct: 0,
+            flagged_sentence_pct: 0,
             level: AiSignalLevel::Low,
             verdict: "Input exceeds the 2 MB text audit limit.".to_owned(),
             metrics: empty_metrics(),
+            category_counts: BTreeMap::new(),
+            sentences: Vec::new(),
             findings: Vec::new(),
             warnings: Vec::new(),
             errors: vec!["Text is larger than 2 MB. Split it into smaller sections to audit.".to_owned()],
@@ -252,24 +368,19 @@ pub fn audit_text(input: &str) -> AiAuditReport {
 
     let mut findings: Vec<AiFinding> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let mut hit_spans: Vec<(usize, String)> = Vec::new();
 
-    // Pre-compute line starts for fast (line, col) lookups.
     let line_starts = compute_line_starts(input);
 
     // 1. Layer 1: Hidden LLM Copy-Paste Unicode characters
-    let hidden_unicode_count = scan_hidden_unicode(input, &line_starts, &mut findings);
+    let hidden_unicode_count = scan_hidden_unicode(input, &line_starts, &mut findings, &mut hit_spans);
 
-    // 2. Layer 2: Direct AI-isms (chatbot artifacts, 45+ phrases, superficial -ing tails, vague attributions, rule of three)
-    let direct_hits = scan_direct_ai_patterns(input, &line_starts, &mut findings);
+    // 2. Layer 2: Direct AI-isms (chatbot artifacts, 95+ phrases, superficial -ing tails, vague attributions, rule of three)
+    let direct_hits = scan_direct_ai_patterns(input, &line_starts, &mut findings, &mut hit_spans);
 
-    // 3. Layer 3: AI-Humanizer / Over-Casualization signals (contrastive cadence, forced casual openers,
-    //    sentence burstiness & seesaw oscillation, paragraph symmetry, synonym cycling)
-    let sentences = split_sentences(input);
-    let sentence_word_counts: Vec<usize> = sentences
-        .iter()
-        .map(|s| s.split_whitespace().count())
-        .filter(|&c| c > 0)
-        .collect();
+    // 3. Layer 3: AI-Humanizer / Over-Casualization signals
+    let sentence_spans = split_sentences_with_spans(input);
+    let sentence_word_counts: Vec<usize> = sentence_spans.iter().map(|s| s.words).collect();
     let paragraphs: Vec<&str> = input
         .split("\n\n")
         .map(str::trim)
@@ -291,11 +402,12 @@ pub fn audit_text(input: &str) -> AiAuditReport {
         burstiness_cv,
         rhythm_oscillation,
         &mut findings,
+        &mut hit_spans,
     );
 
-    // 4. Layer 4: Formatting tells (em-dash density, bold-lead bullet lists, emoji headers)
+    // 4. Layer 4: Formatting tells
     let (formatting_hits, em_dashes_per_100_words) =
-        scan_formatting_patterns(input, word_count, &line_starts, &mut findings);
+        scan_formatting_patterns(input, word_count, &line_starts, &mut findings, &mut hit_spans);
 
     if word_count < 40 {
         warnings.push(
@@ -304,7 +416,74 @@ pub fn audit_text(input: &str) -> AiAuditReport {
         );
     }
 
-    // Sort High -> Medium -> Low, auto-cleanable first, then by location.
+    // Category breakdown map
+    let mut category_counts: BTreeMap<String, u32> = BTreeMap::new();
+    for f in &findings {
+        *category_counts.entry(f.category.clone()).or_insert(0) += 1;
+    }
+
+    // Sentence-level highlight map & coverage %
+    let mut sentences_out: Vec<AiSentenceAudit> = Vec::new();
+    let mut flagged_sentences: usize = 0;
+    let mut flagged_words: usize = 0;
+    let total_sent_words: usize = sentence_spans.iter().map(|s| s.words).sum();
+
+    if include_sentences {
+        let single_opts = AiCleanOptions::default();
+        for (idx, span) in sentence_spans.iter().enumerate() {
+            let mut cats: Vec<String> = Vec::new();
+            let mut sigs = 0_u32;
+            for (pos, cat) in &hit_spans {
+                if *pos >= span.start && *pos < span.end {
+                    sigs += 1;
+                    if !cats.contains(cat) {
+                        cats.push(cat.clone());
+                    }
+                }
+            }
+            let flagged = sigs > 0;
+            if flagged {
+                flagged_sentences += 1;
+                flagged_words += span.words;
+            }
+            let suggested_rewrite = if flagged {
+                let (candidate, _) = apply_deterministic_clean(span.text, &single_opts);
+                if !candidate.is_empty() && candidate != span.text {
+                    Some(candidate)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            sentences_out.push(AiSentenceAudit {
+                index: idx as u32,
+                text: span.text.to_owned(),
+                word_count: span.words as u32,
+                ai_signals: sigs,
+                categories: cats,
+                flagged,
+                suggested_rewrite,
+            });
+        }
+    }
+
+    let flagged_sentence_pct = if sentence_spans.is_empty() {
+        0
+    } else {
+        (((flagged_sentences as f64) * 100.0) / (sentence_spans.len() as f64))
+            .round()
+            .min(100.0) as u8
+    };
+    let flagged_word_pct = if total_sent_words == 0 {
+        0
+    } else {
+        (((flagged_words as f64) * 100.0) / (total_sent_words as f64))
+            .round()
+            .min(100.0) as u8
+    };
+
+    // Sort High -> Medium -> Low, auto-cleanable first, then by detector/category.
     findings.sort_by(|a, b| {
         a.risk
             .cmp(&b.risk)
@@ -318,8 +497,6 @@ pub fn audit_text(input: &str) -> AiAuditReport {
 
     let auto_cleanable_count = findings.iter().filter(|f| f.auto_cleanable).count() as u32;
 
-    // Score calculation (density-normalized so long clean essays aren't unfairly penalized,
-    // while dense AI or AI-humanized passages score clearly).
     let scale = (100.0 / (word_count.max(45) as f64)).clamp(0.28, 1.35);
 
     let mut direct_pts: f64 = 0.0;
@@ -377,6 +554,8 @@ pub fn audit_text(input: &str) -> AiAuditReport {
     AiAuditReport {
         ai_score,
         humanizer_score,
+        flagged_word_pct,
+        flagged_sentence_pct,
         level,
         verdict,
         metrics: AiStyleMetrics {
@@ -393,6 +572,8 @@ pub fn audit_text(input: &str) -> AiAuditReport {
             formatting_hit_count: formatting_hits,
             auto_cleanable_count,
         },
+        category_counts,
+        sentences: sentences_out,
         findings,
         warnings,
         errors: Vec::new(),
@@ -400,7 +581,8 @@ pub fn audit_text(input: &str) -> AiAuditReport {
 }
 
 /// Deterministically remove cleanable AI patterns, hidden LLM Unicode, chatbot artifacts,
-/// and forced humanizer crutches, then run a mandatory second-pass re-audit.
+/// contrastive cadence pivots, and forced humanizer crutches, then run a mandatory
+/// second-pass re-audit and compute a word-level before/after diff.
 pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
     let before = audit_text(input);
     if !before.errors.is_empty() {
@@ -409,9 +591,30 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
             after: before.clone(),
             before,
             changes: Vec::new(),
+            diff: Vec::new(),
         };
     }
 
+    let (cleaned_text, changes) = apply_deterministic_clean(input, options);
+    let diff = compute_word_diff(input, &cleaned_text);
+
+    // Mandatory second-pass re-audit of the cleaned text!
+    let after = if cleaned_text.is_empty() {
+        audit_text(" ")
+    } else {
+        audit_text(&cleaned_text)
+    };
+
+    AiCleanOutcome {
+        cleaned_text,
+        before,
+        after,
+        changes,
+        diff,
+    }
+}
+
+fn apply_deterministic_clean(input: &str, options: &AiCleanOptions) -> (String, Vec<AiCleanChange>) {
     let mut text = input.to_owned();
     let mut changes: Vec<AiCleanChange> = Vec::new();
 
@@ -456,7 +659,6 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
         let mut crutch_count = 0u32;
         for &(phrase, _) in HUMANIZER_CRUTCHES {
             let escaped = regex::escape(phrase);
-            // Match at start of line or after sentence boundary (.!?), preserving leading whitespace.
             let pattern = format!(r"(^|[\n.!?]\s+){escaped}\s*");
             if let Ok(re) = RegexBuilder::new(&pattern).case_insensitive(true).build() {
                 let n = re.find_iter(&text).count() as u32;
@@ -476,7 +678,21 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
         }
     }
 
-    // 4. Deterministic plain-English replacements from the 45+ entry table
+    // 4. Deterministic Contrastive Cadence Rewriter ("not just X — it's Y" -> direct statement)
+    if options.rewrite_contrastive {
+        let (next, count) = rewrite_contrastive_cadence(&text);
+        if count > 0 {
+            text = next;
+            changes.push(AiCleanChange {
+                category: "Contrastive Cadence".to_owned(),
+                before: "\"not just X — it's Y\" pivot".to_owned(),
+                after: "Direct statement".to_owned(),
+                count,
+            });
+        }
+    }
+
+    // 5. Deterministic plain-English replacements from the 95+ entry table
     if options.replace_ai_phrases {
         for &(needle, replacement, category, _) in PHRASE_REPLACEMENTS {
             let has_trailing_punct = needle.ends_with(',') || needle.ends_with(':');
@@ -501,9 +717,8 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
         }
     }
 
-    // 5. Ease formatting tells (em-dash overuse, bold-lead bullet lists, emoji headers)
+    // 6. Ease formatting tells (em-dash overuse, bold-lead bullet lists, emoji headers)
     if options.ease_formatting {
-        // Bold-lead bullets: "- **Title:** body" -> "- Title: body"
         if let Ok(re_bold) = Regex::new(r"(?m)^(\s*[-*•]\s+)\*\*([^*\n]{1,60})\*\*([:—-])") {
             let n = re_bold.find_iter(&text).count() as u32;
             if n > 0 {
@@ -517,7 +732,6 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
             }
         }
 
-        // Decorative emoji prefixes on headings/bullets
         let (next_emoji, emoji_n) = strip_leading_decor_emojis(&text);
         if emoji_n > 0 {
             text = next_emoji;
@@ -529,7 +743,6 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
             });
         }
 
-        // Ease excessive em-dashes: " — " or "—" -> ", " when density is high
         let em_count = text.matches('—').count();
         if em_count >= 2 {
             if let Ok(re_em) = Regex::new(r"\s*—\s*") {
@@ -544,25 +757,256 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
         }
     }
 
-    // Tidy double spaces created by removals without altering intentional newlines
     if let Ok(re_spaces) = Regex::new(r"[ \t]{2,}") {
         text = re_spaces.replace_all(&text, " ").into_owned();
     }
-    let cleaned_text = text.trim().to_owned();
+    (text.trim().to_owned(), changes)
+}
 
-    // Mandatory second-pass re-audit of the cleaned text!
-    let after = if cleaned_text.is_empty() {
-        audit_text(" ")
-    } else {
-        audit_text(&cleaned_text)
-    };
+fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
+    let mut text = input.to_owned();
+    let mut total = 0_u32;
 
-    AiCleanOutcome {
-        cleaned_text,
-        before,
-        after,
-        changes,
+    // 1) "it's not just about X — it's about Y" -> "it is mainly about Y"
+    if let Ok(re1) = RegexBuilder::new(
+        r"\b(?P<subj>it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but(?:\s+it(?:'s| is))?)\s+(?P<rhs>(?:about\s+)?[^.!?\n]{3,65})",
+    )
+    .case_insensitive(true)
+    .build()
+    {
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0_usize;
+        for caps in re1.captures_iter(&text) {
+            let Some(full) = caps.get(0) else { continue };
+            let subj = caps.name("subj").map_or("it is", |m| m.as_str());
+            let rhs = caps.name("rhs").map_or("", |m| m.as_str().trim());
+            if let Some(before) = text.get(last..full.start()) {
+                out.push_str(before);
+            }
+            let cap_first = subj.chars().next().is_some_and(char::is_uppercase);
+            let stem = if subj.to_ascii_lowercase().starts_with("this") {
+                if cap_first { "This is mainly " } else { "this is mainly " }
+            } else if subj.to_ascii_lowercase().starts_with("that") {
+                if cap_first { "That is mainly " } else { "that is mainly " }
+            } else if cap_first {
+                "It is mainly "
+            } else {
+                "it is mainly "
+            };
+            out.push_str(stem);
+            out.push_str(rhs);
+            last = full.end();
+            total += 1;
+        }
+        if total > 0 {
+            if let Some(tail) = text.get(last..) {
+                out.push_str(tail);
+            }
+            text = out;
+        }
     }
+
+    // 2) "it isn't about X, it's about Y" -> "it is mainly about Y"
+    if let Ok(re2) = RegexBuilder::new(
+        r"\b(?P<lead>(?:it|they)\s+)?(?P<verb>isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
+    )
+    .case_insensitive(true)
+    .build()
+    {
+        let mut count2 = 0_u32;
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0_usize;
+        for caps in re2.captures_iter(&text) {
+            let Some(full) = caps.get(0) else { continue };
+            let lead = caps.name("lead").map_or("", |m| m.as_str());
+            let verb = caps.name("verb").map_or("isn't", |m| m.as_str());
+            let rhs = caps.name("rhs").map_or("", |m| m.as_str().trim());
+            if let Some(before) = text.get(last..full.start()) {
+                out.push_str(before);
+            }
+            let pos_verb = match verb.to_ascii_lowercase().as_str() {
+                "aren't" => "are mainly about ",
+                "wasn't" => "was mainly about ",
+                _ => "is mainly about ",
+            };
+            out.push_str(lead);
+            out.push_str(pos_verb);
+            out.push_str(rhs);
+            last = full.end();
+            count2 += 1;
+        }
+        if count2 > 0 {
+            if let Some(tail) = text.get(last..) {
+                out.push_str(tail);
+            }
+            text = out;
+            total += count2;
+        }
+    }
+
+    // 3) "less about X and more about Y" -> "mainly about Y"
+    if let Ok(re3) = RegexBuilder::new(
+        r"\bless\s+about\s+[^.!?\n]{3,40}\s+and\s+more\s+about\s+(?P<rhs>[^.!?\n]{3,65})",
+    )
+    .case_insensitive(true)
+    .build()
+    {
+        let mut count3 = 0_u32;
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0_usize;
+        for caps in re3.captures_iter(&text) {
+            let Some(full) = caps.get(0) else { continue };
+            let rhs = caps.name("rhs").map_or("", |m| m.as_str().trim());
+            if let Some(before) = text.get(last..full.start()) {
+                out.push_str(before);
+            }
+            let cap_first = full.as_str().chars().next().is_some_and(char::is_uppercase);
+            out.push_str(if cap_first { "Mainly about " } else { "mainly about " });
+            out.push_str(rhs);
+            last = full.end();
+            count3 += 1;
+        }
+        if count3 > 0 {
+            if let Some(tail) = text.get(last..) {
+                out.push_str(tail);
+            }
+            text = out;
+            total += count3;
+        }
+    }
+
+    (text, total)
+}
+
+/// Computes a safe, bounded word-level diff between original and cleaned text.
+fn compute_word_diff(before: &str, after: &str) -> Vec<AiDiffSegment> {
+    if before == after {
+        return if before.is_empty() {
+            Vec::new()
+        } else {
+            vec![AiDiffSegment {
+                kind: "keep".to_owned(),
+                text: before.to_owned(),
+            }]
+        };
+    }
+
+    let a_tokens = tokenize_preserving_ws(before);
+    let b_tokens = tokenize_preserving_ws(after);
+    let n = a_tokens.len();
+    let m = b_tokens.len();
+
+    if n > MAX_DIFF_TOKENS || m > MAX_DIFF_TOKENS {
+        return vec![
+            AiDiffSegment {
+                kind: "removed".to_owned(),
+                text: before.to_owned(),
+            },
+            AiDiffSegment {
+                kind: "added".to_owned(),
+                text: after.to_owned(),
+            },
+        ];
+    }
+
+    let cols = m + 1;
+    let mut dp = vec![0_u32; (n + 1) * cols];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let val = if a_tokens.get(i) == b_tokens.get(j) {
+                dp.get((i + 1) * cols + (j + 1)).copied().unwrap_or(0) + 1
+            } else {
+                let down = dp.get((i + 1) * cols + j).copied().unwrap_or(0);
+                let right = dp.get(i * cols + (j + 1)).copied().unwrap_or(0);
+                down.max(right)
+            };
+            if let Some(slot) = dp.get_mut(i * cols + j) {
+                *slot = val;
+            }
+        }
+    }
+
+    let mut raw: Vec<(&'static str, &str)> = Vec::new();
+    let mut i = 0_usize;
+    let mut j = 0_usize;
+    while i < n && j < m {
+        if let (Some(&ta), Some(&tb)) = (a_tokens.get(i), b_tokens.get(j)) {
+            if ta == tb {
+                raw.push(("keep", ta));
+                i += 1;
+                j += 1;
+            } else {
+                let down = dp.get((i + 1) * cols + j).copied().unwrap_or(0);
+                let right = dp.get(i * cols + (j + 1)).copied().unwrap_or(0);
+                if down >= right {
+                    raw.push(("removed", ta));
+                    i += 1;
+                } else {
+                    raw.push(("added", tb));
+                    j += 1;
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    while i < n {
+        if let Some(&ta) = a_tokens.get(i) {
+            raw.push(("removed", ta));
+        }
+        i += 1;
+    }
+    while j < m {
+        if let Some(&tb) = b_tokens.get(j) {
+            raw.push(("added", tb));
+        }
+        j += 1;
+    }
+
+    // Coalesce adjacent segments of the same kind so the UI renders clean readable spans
+    let mut out: Vec<AiDiffSegment> = Vec::new();
+    for (kind, tok) in raw {
+        if let Some(last) = out.last_mut() {
+            if last.kind == kind {
+                last.text.push_str(tok);
+                continue;
+            }
+        }
+        out.push(AiDiffSegment {
+            kind: kind.to_owned(),
+            text: tok.to_owned(),
+        });
+    }
+    out
+}
+
+fn tokenize_preserving_ws(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0_usize;
+    let mut in_ws: Option<bool> = None;
+    for (idx, ch) in s.char_indices() {
+        let ws = ch.is_whitespace();
+        match in_ws {
+            None => {
+                in_ws = Some(ws);
+                start = idx;
+            }
+            Some(prev) if prev != ws => {
+                if let Some(slice) = s.get(start..idx) {
+                    out.push(slice);
+                }
+                start = idx;
+                in_ws = Some(ws);
+            }
+            _ => {}
+        }
+    }
+    if in_ws.is_some() {
+        if let Some(slice) = s.get(start..) {
+            out.push(slice);
+        }
+    }
+    out
 }
 
 /* ==================== Internal Scanning Helpers ==================== */
@@ -606,7 +1050,12 @@ fn byte_offset_to_location(s: &str, line_starts: &[usize], offset: usize) -> Str
     format!("Line {}, column {}", line_idx + 1, col)
 }
 
-fn scan_hidden_unicode(input: &str, line_starts: &[usize], findings: &mut Vec<AiFinding>) -> u32 {
+fn scan_hidden_unicode(
+    input: &str,
+    line_starts: &[usize],
+    findings: &mut Vec<AiFinding>,
+    hit_spans: &mut Vec<(usize, String)>,
+) -> u32 {
     let mut total = 0u32;
     let mut samples = 0usize;
     for (byte_idx, ch) in input.char_indices() {
@@ -646,6 +1095,7 @@ fn scan_hidden_unicode(input: &str, line_starts: &[usize], findings: &mut Vec<Ai
 
         if let Some((label, risk, explanation)) = info {
             total += 1;
+            hit_spans.push((byte_idx, "Hidden LLM Unicode".to_owned()));
             if samples < 10 {
                 samples += 1;
                 findings.push(AiFinding {
@@ -674,14 +1124,15 @@ fn scan_direct_ai_patterns(
     input: &str,
     line_starts: &[usize],
     findings: &mut Vec<AiFinding>,
+    hit_spans: &mut Vec<(usize, String)>,
 ) -> u32 {
     let mut hits = 0u32;
 
-    // Chatbot preambles / outros
     for &pat in CHATBOT_ARTIFACTS {
         if let Ok(re) = Regex::new(pat) {
             for m in re.find_iter(input).take(4) {
                 hits += 1;
+                hit_spans.push((m.start(), "Chatbot Artifact".to_owned()));
                 findings.push(AiFinding {
                     id: String::new(),
                     category: "Chatbot Artifact".to_owned(),
@@ -699,8 +1150,6 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    // 45+ deterministic AI vocabulary & filler phrases (track spanned byte ranges so longer
-    // phrases like "delve into" don't double-report shorter "delve")
     let mut covered_ranges: Vec<(usize, usize)> = Vec::new();
     for &(needle, replacement, category, risk) in PHRASE_REPLACEMENTS {
         let has_trailing_punct = needle.ends_with(',') || needle.ends_with(':');
@@ -720,6 +1169,7 @@ fn scan_direct_ai_patterns(
                 }
                 covered_ranges.push((m.start(), m.end()));
                 hits += 1;
+                hit_spans.push((m.start(), category.to_owned()));
                 findings.push(AiFinding {
                     id: String::new(),
                     category: category.to_owned(),
@@ -738,7 +1188,6 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    // Superficial -ing participle tail clauses
     if let Ok(re_ing) = RegexBuilder::new(
         r",\s+(?:underscoring|highlighting|demonstrating|showcasing|emphasizing|reflecting|fostering|ensuring|paving the way|illustrating|reinforcing)\b[^.!?\n]{0,60}",
     )
@@ -747,6 +1196,7 @@ fn scan_direct_ai_patterns(
     {
         for m in re_ing.find_iter(input).take(4) {
             hits += 1;
+            hit_spans.push((m.start(), "Superficial -ing Clause".to_owned()));
             findings.push(AiFinding {
                 id: String::new(),
                 category: "Superficial -ing Clause".to_owned(),
@@ -763,7 +1213,6 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    // Vague authority attributions
     if let Ok(re_vague) = RegexBuilder::new(
         r"\b(?:experts (?:say|agree|suggest|warn)|studies show|research suggests|many observers note|industry leaders agree|critics argue)\b",
     )
@@ -772,6 +1221,7 @@ fn scan_direct_ai_patterns(
     {
         for m in re_vague.find_iter(input).take(3) {
             hits += 1;
+            hit_spans.push((m.start(), "Vague Attribution".to_owned()));
             findings.push(AiFinding {
                 id: String::new(),
                 category: "Vague Attribution".to_owned(),
@@ -788,7 +1238,6 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    // Rule-of-three rhetorical lists ("X, Y, and Z" with repeated polished cadence)
     if let Ok(re_triad) = RegexBuilder::new(
         r"\b([a-z]{4,16}),\s+([a-z]{4,16}),\s+and\s+(?:more\s+)?([a-z]{4,16})\b",
     )
@@ -798,6 +1247,9 @@ fn scan_direct_ai_patterns(
         let triads: Vec<_> = re_triad.find_iter(input).collect();
         if triads.len() >= 2 {
             hits += 1;
+            for t in &triads {
+                hit_spans.push((t.start(), "Rule of Three".to_owned()));
+            }
             let sample = triads
                 .first()
                 .map_or_else(String::new, |m| sanitize_value(m.as_str()));
@@ -824,6 +1276,7 @@ fn scan_direct_ai_patterns(
     hits
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_humanizer_patterns(
     input: &str,
     line_starts: &[usize],
@@ -832,10 +1285,10 @@ fn scan_humanizer_patterns(
     burstiness_cv: f64,
     rhythm_oscillation: f64,
     findings: &mut Vec<AiFinding>,
+    hit_spans: &mut Vec<(usize, String)>,
 ) -> u32 {
     let mut hits = 0u32;
 
-    // 1. Contrastive cadence ("It's not just about X — it's about Y", "Not X, but Y") — #1 AI-humanizer tell!
     let contrastive_patterns = [
         r"\b(?:it(?:'s| is)|this(?:'s| is)|that(?:'s| is))\s+not\s+(?:just|merely|only)\s+(?:about\s+)?[^.!?\n]{3,55}[—–,;:\-]\s*(?:it(?:'s| is)|but)\s+(?:about\s+)?[^.!?\n]{3,55}",
         r"\b(?:isn't|aren't|wasn't)\s+(?:just\s+)?about\s+[^.!?\n]{3,45}[—–,;:\-]\s*(?:it(?:'s| is)|they(?:'re| are))\s+about\s+[^.!?\n]{3,45}",
@@ -845,14 +1298,15 @@ fn scan_humanizer_patterns(
         if let Ok(re) = RegexBuilder::new(pat).case_insensitive(true).build() {
             for m in re.find_iter(input).take(4) {
                 hits += 1;
+                hit_spans.push((m.start(), "Contrastive Cadence".to_owned()));
                 findings.push(AiFinding {
                     id: String::new(),
                     category: "Contrastive Cadence".to_owned(),
                     detector: "humanizer".to_owned(),
                     pattern: "\"Not just X, it's Y\" structure".to_owned(),
                     matched: sanitize_value(m.as_str()),
-                    suggestion: None,
-                    auto_cleanable: false,
+                    suggestion: Some("Rewrite into a direct plain statement".to_owned()),
+                    auto_cleanable: true,
                     risk: Risk::High,
                     location: byte_offset_to_location(input, line_starts, m.start()),
                     explanation: "One of the strongest tells of AI text (especially after asking an AI to 'humanize' prose). State what something IS directly instead of framing it as a dramatic contrast."
@@ -862,13 +1316,18 @@ fn scan_humanizer_patterns(
         }
     }
 
-    // 2. Forced conversational crutches / faux-casual openers
     for &(phrase, reason) in HUMANIZER_CRUTCHES {
         let escaped = regex::escape(phrase);
         let pat = format!(r"(?:^|[\n.!?]\s+){escaped}");
         if let Ok(re) = RegexBuilder::new(&pat).case_insensitive(true).build() {
             for m in re.find_iter(input).take(3) {
                 hits += 1;
+                // Point inside the matched phrase (skip leading delimiter whitespace)
+                let offset = m
+                    .as_str()
+                    .find(|c: char| c.is_ascii_alphabetic())
+                    .map_or(m.start(), |rel| m.start() + rel);
+                hit_spans.push((offset, "Humanizer Crutch".to_owned()));
                 findings.push(AiFinding {
                     id: String::new(),
                     category: "Humanizer Crutch".to_owned(),
@@ -878,14 +1337,13 @@ fn scan_humanizer_patterns(
                     suggestion: Some("Remove conversational crutch".to_owned()),
                     auto_cleanable: true,
                     risk: Risk::High,
-                    location: byte_offset_to_location(input, line_starts, m.start()),
+                    location: byte_offset_to_location(input, line_starts, offset),
                     explanation: reason.to_owned(),
                 });
             }
         }
     }
 
-    // 3. Sentence-length burstiness (uniform cadence) & seesaw oscillation (fake AI burstiness!)
     if sentence_word_counts.len() >= 5 {
         if burstiness_cv < 0.34 {
             hits += 2;
@@ -930,7 +1388,6 @@ fn scan_humanizer_patterns(
         }
     }
 
-    // 4. Paragraph symmetry
     if paragraphs.len() >= 3 {
         let p_words: Vec<usize> = paragraphs
             .iter()
@@ -958,7 +1415,6 @@ fn scan_humanizer_patterns(
         }
     }
 
-    // 5. Synonym cycling clusters (swapping corporate/abstract nouns instead of repeating one plain term)
     let lower = input.to_ascii_lowercase();
     let tokens: HashSet<&str> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -998,10 +1454,10 @@ fn scan_formatting_patterns(
     word_count: usize,
     line_starts: &[usize],
     findings: &mut Vec<AiFinding>,
+    hit_spans: &mut Vec<(usize, String)>,
 ) -> (u32, f64) {
     let mut hits = 0u32;
 
-    // 1. Em-dash density
     let em_positions: Vec<usize> = input.match_indices('—').map(|(i, _)| i).collect();
     let em_per_100 = if word_count > 0 {
         (em_positions.len() as f64) * 100.0 / (word_count as f64)
@@ -1010,6 +1466,9 @@ fn scan_formatting_patterns(
     };
     if em_positions.len() >= 2 && em_per_100 >= 0.85 {
         hits += 1;
+        for &pos in &em_positions {
+            hit_spans.push((pos, "Em-Dash Overuse".to_owned()));
+        }
         let loc = em_positions.first().map_or_else(
             || "Document-wide".to_owned(),
             |&pos| byte_offset_to_location(input, line_starts, pos),
@@ -1033,11 +1492,13 @@ fn scan_formatting_patterns(
         });
     }
 
-    // 2. Bold-lead bullet lists ("- **Point:** explanation")
     if let Ok(re_bold) = Regex::new(r"(?m)^\s*[-*•]\s+\*\*[^*\n]{1,60}\*\*[:—-]") {
         let matches: Vec<_> = re_bold.find_iter(input).collect();
         if matches.len() >= 2 {
             hits += 1;
+            for m in &matches {
+                hit_spans.push((m.start(), "Formatting Pattern".to_owned()));
+            }
             let first = matches.first();
             findings.push(AiFinding {
                 id: String::new(),
@@ -1058,15 +1519,17 @@ fn scan_formatting_patterns(
         }
     }
 
-    // 3. Decorative emoji headers / bullets
     let mut emoji_lines = 0u32;
     let mut first_emoji_off: Option<usize> = None;
     for (idx, line) in input.lines().enumerate() {
         let trimmed = line.trim_start();
         if trimmed.chars().next().is_some_and(is_decor_emoji) {
             emoji_lines += 1;
-            if first_emoji_off.is_none() {
-                first_emoji_off = line_starts.get(idx).copied();
+            if let Some(&off) = line_starts.get(idx) {
+                hit_spans.push((off, "Formatting Pattern".to_owned()));
+                if first_emoji_off.is_none() {
+                    first_emoji_off = Some(off);
+                }
             }
         }
     }
@@ -1093,30 +1556,47 @@ fn scan_formatting_patterns(
     (hits, em_per_100)
 }
 
-fn split_sentences(input: &str) -> Vec<&str> {
+fn split_sentences_with_spans<'a>(input: &'a str) -> Vec<SentenceSpan<'a>> {
     let mut out = Vec::new();
-    let mut start = 0usize;
+    let mut start = 0_usize;
     let bytes = input.as_bytes();
-    let mut i = 0usize;
+    let mut i = 0_usize;
+
+    let push_span = |raw_start: usize, raw_end: usize, list: &mut Vec<SentenceSpan<'a>>| {
+        let Some(slice) = input.get(raw_start..raw_end) else {
+            return;
+        };
+        let trimmed_start = slice.len().saturating_sub(slice.trim_start().len());
+        let trimmed = slice.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let words = trimmed.split_whitespace().count();
+        if words == 0 {
+            return;
+        }
+        let s_start = raw_start + trimmed_start;
+        let s_end = s_start + trimmed.len();
+        list.push(SentenceSpan {
+            start: s_start,
+            end: s_end,
+            text: trimmed,
+            words,
+        });
+    };
+
     while i < bytes.len() {
         let b = bytes.get(i).copied().unwrap_or(0);
-        if b == b'.' || b == b'!' || b == b'?' || b == b'\n' {
-            if let Some(seg) = input.get(start..i) {
-                let t = seg.trim();
-                if !t.is_empty() {
-                    out.push(t);
-                }
-            }
+        if b == b'.' || b == b'!' || b == b'?' {
+            push_span(start, i + 1, &mut out);
+            start = i + 1;
+        } else if b == b'\n' {
+            push_span(start, i, &mut out);
             start = i + 1;
         }
         i += 1;
     }
-    if let Some(seg) = input.get(start..) {
-        let t = seg.trim();
-        if !t.is_empty() {
-            out.push(t);
-        }
-    }
+    push_span(start, bytes.len(), &mut out);
     out
 }
 
@@ -1140,7 +1620,6 @@ fn compute_rhythm_stats(counts: &[usize]) -> (f64, f64, f64) {
     let std = var.sqrt();
     let cv = std / mean;
 
-    // Lag-1 autocorrelation for detecting artificial seesaw burstiness
     let mut num = 0.0;
     let mut den_a = 0.0;
     let mut den_b = 0.0;
@@ -1194,7 +1673,6 @@ fn strip_leading_crutch(input: &str, re: &Regex) -> String {
             out.push_str(before);
         }
         out.push_str(prefix);
-        // Re-capitalize the first letter of the surviving sentence when removing a sentence-leading crutch
         let rest_start = full.end();
         if let Some(rest) = input.get(rest_start..) {
             if let Some(first_ch) = rest.chars().next() {
@@ -1308,6 +1786,10 @@ mod tests {
         let before = audit_text(sample);
         assert_eq!(before.level, AiSignalLevel::High);
         assert!(before.ai_score >= 55, "score was {}", before.ai_score);
+        assert!(before.flagged_word_pct >= 50, "flagged_word_pct was {}", before.flagged_word_pct);
+        assert!(before.flagged_sentence_pct >= 50);
+        assert!(!before.category_counts.is_empty());
+        assert!(before.sentences.iter().any(|s| s.flagged && s.suggested_rewrite.is_some()));
         assert!(before.metrics.hidden_unicode_count >= 1);
         assert!(before.metrics.direct_ai_hit_count >= 4);
 
@@ -1319,10 +1801,12 @@ mod tests {
         assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("robust"));
         assert!(cleaned.after.ai_score < cleaned.before.ai_score);
         assert!(!cleaned.changes.is_empty());
+        assert!(cleaned.diff.iter().any(|d| d.kind == "removed"));
+        assert!(cleaned.diff.iter().any(|d| d.kind == "added"));
     }
 
     #[test]
-    fn detects_highly_humanized_ai_text_signals() {
+    fn detects_highly_humanized_ai_text_and_rewrites_contrastive_cadence() {
         let humanized = "Honestly, most people get productivity completely wrong — it's not just about working harder, it's about protecting your focus. \
             Think about it. \
             Here's the thing: modern teams drown in notifications while chasing another shiny platform, framework, and ecosystem — it isn't about more hours, it's about sharper habits. \
@@ -1338,6 +1822,7 @@ mod tests {
             "humanizer_score was {}",
             report.humanizer_score
         );
+        assert!(report.flagged_sentence_pct >= 50);
         assert!(
             report
                 .findings
@@ -1359,7 +1844,14 @@ mod tests {
 
         let cleaned = clean_text(humanized, &AiCleanOptions::default());
         assert!(!cleaned.cleaned_text.starts_with("Honestly,"));
+        assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("not just about working harder"));
+        assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("less about speed and more about"));
         assert!(cleaned.after.humanizer_score < cleaned.before.humanizer_score);
+        assert!(
+            cleaned.changes.iter().any(|c| c.category == "Contrastive Cadence"),
+            "expected Contrastive Cadence rewrite in {:?}",
+            cleaned.changes
+        );
     }
 
     #[test]
@@ -1381,5 +1873,7 @@ mod tests {
         let report = audit_text(human);
         assert_eq!(report.level, AiSignalLevel::Low, "report: {report:?}");
         assert!(report.ai_score < 24, "score was {}", report.ai_score);
+        assert_eq!(report.flagged_sentence_pct, 0);
+        assert_eq!(report.flagged_word_pct, 0);
     }
 }

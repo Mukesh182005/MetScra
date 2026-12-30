@@ -288,6 +288,7 @@ export function ToolsWorkspacePage({
           <div data-fountain-item key={activeOption.id} className="tab-panel">
             {isAiTextOption && (
               <AiAuditTool
+                mode={activeOption.id === "text-ai-changer" ? "changer" : "audit"}
                 text={aiText}
                 setText={setAiText}
                 report={aiReport}

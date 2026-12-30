@@ -145,11 +145,11 @@ pub fn audit_ai_text(text: &str) -> String {
     let report = metscar_core::ai_audit::audit_text(text);
     serde_json::to_string(&report).unwrap_or_else(|e| {
         format!(
-            "{{\"ai_score\":0,\"humanizer_score\":0,\"level\":\"low\",\"verdict\":\"Serialization error\",\
+            "{{\"ai_score\":0,\"humanizer_score\":0,\"flagged_word_pct\":0,\"flagged_sentence_pct\":0,\"level\":\"low\",\"verdict\":\"Serialization error\",\
              \"metrics\":{{\"word_count\":0,\"sentence_count\":0,\"paragraph_count\":0,\"avg_sentence_words\":0,\
              \"burstiness_cv\":0,\"rhythm_oscillation\":0,\"em_dashes_per_100_words\":0,\"hidden_unicode_count\":0,\
              \"direct_ai_hit_count\":0,\"humanizer_hit_count\":0,\"formatting_hit_count\":0,\"auto_cleanable_count\":0}},\
-             \"findings\":[],\"warnings\":[],\"errors\":[\"Could not serialise AI audit report: {}\"]}}",
+             \"category_counts\":{{}},\"sentences\":[],\"findings\":[],\"warnings\":[],\"errors\":[\"Could not serialise AI audit report: {}\"]}}",
             e.to_string().replace(['"', '\\'], "'")
         )
     })
@@ -173,6 +173,7 @@ pub fn clean_ai_text(text: &str, options_json: &str) -> String {
                 after: before.clone(),
                 before,
                 changes: Vec::new(),
+                diff: Vec::new(),
             };
             return serde_json::to_string(&fallback).unwrap_or_default();
         }

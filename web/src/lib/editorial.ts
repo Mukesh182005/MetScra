@@ -137,7 +137,7 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     summary: "Audit direct AI & AI-humanized prose patterns offline in Rust Wasm, naturalize tells, and strip text PII safely.",
     options: [
       { id: "text-ai-audit", label: "AI & Humanizer Audit", desc: "Detect direct AI phrasing, forced humanizer crutches, contrastive cadence, seesaw rhythm & hidden LLM Unicode.", live: true },
-      { id: "text-ai-changer", label: "AI Pattern Changer", desc: "Deterministic offline plain-English cleaner & re-audit (upgrading in Phase F with % breakdown, sentence map & diff).", live: true },
+      { id: "text-ai-changer", label: "AI Pattern Changer", desc: "Deterministic 95+ phrase plain-English cleaner, contrastive cadence rewriter, sentence map & word-level diff.", live: true },
       { id: "text-pii-cleaner", label: "Text PII & Char Cleaner", desc: "Detect emails, Indian/global phone numbers & invisible/bidi chars with line/col; preserves U+200C/U+200D.", live: true },
     ],
   },
@@ -655,10 +655,13 @@ export const SIGNATURES: Sig[] = [
   { type: "SVG image", ext: ".svg", magic: "3C 73 76 67  (\"<svg\")", mime: "image/svg+xml", cat: "Image", supported: false, note: "Plain XML text with an <svg> root element. Reference entry only." },
   { type: "ZIP archive", ext: ".zip", magic: "50 4B 03 04", mime: "application/zip", cat: "Archive", supported: false, note: "\"PK\" are Phil Katz's initials. Plain ZIP archives without word/document.xml are rejected as non-DOCX." },
   { type: "GZIP archive", ext: ".gz", magic: "1F 8B", mime: "application/gzip", cat: "Archive", supported: false, note: "Two-byte signature followed by compression method (08 = deflate). Reference entry only." },
-  { type: "MP3 audio", ext: ".mp3", magic: "49 44 33  (\"ID3\") / FF FB", mime: "audio/mpeg", cat: "Audio", supported: false, note: "Either an ID3 tag header or a raw MPEG frame sync. Reference entry only." },
-  { type: "FLAC audio", ext: ".flac", magic: "66 4C 61 43  (\"fLaC\")", mime: "audio/flac", cat: "Audio", supported: false, note: "Case-sensitive four-byte stream marker. Reference entry only." },
-  { type: "WAV audio", ext: ".wav", magic: "52 49 46 46 ··· 57 41 56 45", mime: "audio/wav", cat: "Audio", supported: false, note: "RIFF container with WAVE form type at bytes 8–11. Reference entry only." },
-  { type: "MP4 video", ext: ".mp4", magic: "··· 66 74 79 70  (\"ftyp\")", mime: "video/mp4", cat: "Video", supported: false, note: "ISO-BMFF box at offset 4 with brand (isom, mp42, avc1). Reference entry only." },
+  { type: "MP3 audio", ext: ".mp3", magic: "49 44 33  (\"ID3\") / FF FB", mime: "audio/mpeg", cat: "Audio", supported: true, note: "MetScar inspects, losslessly strips, and edits ID3v1/v2, APE tags, and APIC cover art while keeping raw MPEG audio frames 100% bit-identical." },
+  { type: "M4A audio", ext: ".m4a", magic: "··· 66 74 79 70 4D 34 41 20  (\"ftypM4A \")", mime: "audio/mp4", cat: "Audio", supported: true, note: "MetScar inspects, strips, and edits Apple ilst / udta tags and cover art inside ISO-BMFF audio containers losslessly." },
+  { type: "WAV audio", ext: ".wav", magic: "52 49 46 46 ··· 57 41 56 45", mime: "audio/wav", cat: "Audio", supported: true, note: "MetScar inspects, cleans, and edits RIFF INFO, ID3, Broadcast Wave (bext), iXML, and _PMX XMP chunks while keeping raw PCM samples bit-identical." },
+  { type: "FLAC audio", ext: ".flac", magic: "66 4C 61 43  (\"fLaC\")", mime: "audio/flac", cat: "Audio", supported: true, note: "MetScar inspects, strips, and edits Vorbis Comments and PICTURE metadata blocks without re-encoding lossless audio frames." },
+  { type: "OGG / Opus audio", ext: ".ogg", magic: "4F 67 67 53  (\"OggS\")", mime: "audio/ogg", cat: "Audio", supported: true, note: "MetScar inspects, strips, and edits Ogg Vorbis & Opus comment headers and metadata blocks losslessly." },
+  { type: "MP4 / MOV / M4V video", ext: ".mp4", magic: "··· 66 74 79 70  (\"ftyp\")", mime: "video/mp4", cat: "Video", supported: true, note: "MetScar walks ISO-BMFF atoms (GPS ©xyz, XMP uuid, mvhd/tkhd/mdhd timestamps, ilst), strips or edits them losslessly with exact stco/co64 chunk-offset repair — zero video re-encoding." },
+  { type: "WebM / MKV video", ext: ".webm", magic: "1A 45 DF A3  (EBML)", mime: "video/webm", cat: "Video", supported: true, note: "MetScar inspects EBML Info/Tags/Attachments, overwrites sensitive metadata in-place with exact-length Void (0xEC) padding (zero Cluster/Cue offset shift), and edits Tags losslessly." },
 ];
 
 export type Guide = {

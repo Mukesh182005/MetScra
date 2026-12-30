@@ -29,12 +29,15 @@ export const DEFAULT_AI_CLEAN_OPTIONS: AiCleanOptions = {
   replace_ai_phrases: true,
   ease_formatting: true,
   strip_humanizer_crutches: true,
+  rewrite_contrastive: true,
 };
 
 function errorAiAuditReport(message: string): AiAuditReport {
   return {
     ai_score: 0,
     humanizer_score: 0,
+    flagged_word_pct: 0,
+    flagged_sentence_pct: 0,
     level: "low",
     verdict: message,
     metrics: {
@@ -51,6 +54,8 @@ function errorAiAuditReport(message: string): AiAuditReport {
       formatting_hit_count: 0,
       auto_cleanable_count: 0,
     },
+    category_counts: {},
+    sentences: [],
     findings: [],
     warnings: [],
     errors: [message],
@@ -84,6 +89,7 @@ function parseAiCleanOutcome(json: string, originalText: string): AiCleanOutcome
     before: err,
     after: err,
     changes: [],
+    diff: [],
   };
 }
 
@@ -244,6 +250,7 @@ export class EngineClient {
         before: err,
         after: err,
         changes: [],
+        diff: [],
       };
     }
     return parseAiCleanOutcome(res.outcomeJson, text);

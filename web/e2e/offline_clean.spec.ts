@@ -320,18 +320,26 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
   await expect(page.getByTestId("after-empty")).toBeVisible();
 
-  // Switch to Text & AI right on the same page: detects AI-humanized text, cleans tells, and blocks XSS
+  // Switch to Text & AI right on the same page: detects AI-humanized text, shows %, sentence map, rewrites contrastive cadence & word diff, and blocks XSS
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Text & AI$/i }).click();
   await page.getByTestId("ai-sample-humanized-btn").click();
   await expect(page.getByTestId("ai-level-badge")).toContainText("HIGH AI SIGNALS");
+  await expect(page.getByTestId("ai-flagged-word-pct")).toHaveText(/^[1-9]\d*%$/);
+  await expect(page.getByTestId("ai-flagged-sentence-pct")).toHaveText(/^[1-9]\d*%$/);
+  await expect(page.getByTestId("ai-category-breakdown")).toContainText("Contrastive Cadence");
+  await expect(page.getByTestId("ai-sentence-map")).toBeVisible();
+  await page.getByTestId("ai-sent-0").click();
+  await expect(page.getByTestId("ai-sentence-drawer")).toBeVisible();
   await expect(page.getByTestId("ai-findings-list")).toContainText("Contrastive Cadence");
   await expect(page.getByTestId("ai-findings-list")).toContainText("Humanizer Crutch");
   await expect(page.getByTestId("ai-verdict")).toContainText("heuristic");
 
   await page.getByTestId("ai-clean-btn").click();
   await expect(page.getByTestId("ai-clean-result")).toBeVisible();
+  await expect(page.getByTestId("ai-word-diff")).toBeVisible();
   const cleanedText = await page.getByTestId("ai-cleaned-text").inputValue();
   expect(cleanedText).not.toMatch(/^Honestly,/);
+  expect(cleanedText).not.toContain("not just about working harder");
   expect(cleanedText).not.toContain("\u202F");
 
   // XSS safety in AI Audit: raw HTML pasted into prose renders strictly as text

@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   Check,
   ClipboardCopy,
+  PenLine,
   RotateCcw,
   Sparkles,
   TriangleAlert,
   Wand2,
+  X,
 } from "lucide-react";
 import type { AiAuditReport } from "../generated/AiAuditReport";
 import type { AiCleanOptions } from "../generated/AiCleanOptions";
@@ -17,6 +19,7 @@ import { copyText } from "../lib/editorial";
 import { GlideTabs, Label, ProgressButton, SkeletonPanel } from "./EditorialUI";
 
 export type AiAuditToolProps = {
+  mode?: "audit" | "changer";
   text: string;
   setText: (s: string) => void;
   report: AiAuditReport | undefined;
@@ -115,6 +118,7 @@ function SegmentedMeter({
 }
 
 export function AiAuditTool({
+  mode = "audit",
   text,
   setText,
   report,
@@ -130,9 +134,17 @@ export function AiAuditTool({
   onNotify,
 }: AiAuditToolProps) {
   const [filter, setFilter] = useState("all");
+  const [selectedSentIdx, setSelectedSentIdx] = useState<number | null>(null);
+  const [sentenceDraft, setSentenceDraft] = useState("");
 
   const activeReport = cleanOutcome ? cleanOutcome.after : report;
   const wordCount = useMemo(() => (text.trim() ? text.trim().split(/\s+/).length : 0), [text]);
+
+  // Keep sentence drawer cleanly synced when report changes
+  useEffect(() => {
+    setSelectedSentIdx(null);
+    setSentenceDraft("");
+  }, [activeReport]);
 
   const filteredFindings = useMemo(() => {
     if (!activeReport) return [];
@@ -152,6 +164,47 @@ export function AiAuditTool({
       formatting: list.filter((f) => f.detector === "formatting" || f.detector === "unicode").length,
     };
   }, [activeReport]);
+
+  const categoryEntries = useMemo(() => {
+    const map = activeReport?.category_counts ?? {};
+    return Object.entries(map)
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0)
+      .sort((a, b) => b[1] - a[1]);
+  }, [activeReport]);
+
+  const selectedSentence = useMemo(() => {
+    if (selectedSentIdx === null || !activeReport?.sentences) return null;
+    return activeReport.sentences.find((s) => s.index === selectedSentIdx) ?? null;
+  }, [activeReport, selectedSentIdx]);
+
+  const selectSentence = (idx: number) => {
+    if (selectedSentIdx === idx) {
+      setSelectedSentIdx(null);
+      setSentenceDraft("");
+      return;
+    }
+    const found = activeReport?.sentences.find((s) => s.index === idx);
+    if (!found) return;
+    setSelectedSentIdx(idx);
+    setSentenceDraft(found.suggested_rewrite ?? found.text);
+  };
+
+  const applySentenceRewrite = () => {
+    if (!selectedSentence) return;
+    const baseText = cleanOutcome ? cleanOutcome.cleaned_text : text;
+    const replacement = sentenceDraft.trim();
+    if (!replacement || replacement === selectedSentence.text) return;
+    const pos = baseText.indexOf(selectedSentence.text);
+    const updated =
+      pos >= 0
+        ? baseText.slice(0, pos) + replacement + baseText.slice(pos + selectedSentence.text.length)
+        : baseText;
+    setText(updated);
+    setSelectedSentIdx(null);
+    setSentenceDraft("");
+    onNotify("Applied per-sentence rewrite and re-audited.");
+    void onAudit(updated);
+  };
 
   const toggleOption = (key: keyof AiCleanOptions) => {
     setOptions({ ...options, [key]: !options[key] });
@@ -174,12 +227,16 @@ export function AiAuditTool({
   return (
     <div>
       <div className="mb-3 flex justify-between font-mono-d text-[10px] uppercase tracking-[0.2em] text-[var(--ink-3)]">
-        <span>Fig. 04 — AI &amp; Humanizer Audit</span>
+        <span>{mode === "changer" ? "Fig. 06 — AI Pattern Changer & Diff" : "Fig. 04 — AI & Humanizer Audit"}</span>
         <span>Pure Rust Wasm / Offline</span>
       </div>
 
       <label htmlFor="metscar-ai-text" className="block">
-        <Label>Paste prose to audit for AI &amp; AI-humanized patterns</Label>
+        <Label>
+          {mode === "changer"
+            ? "Paste prose to naturalize AI phrasing, contrastive pivots & hidden Unicode"
+            : "Paste prose to audit for AI & AI-humanized patterns"}
+        </Label>
       </label>
       <div className="relative">
         {busy && <span className="scan-line absolute left-0 z-10 h-[2px] w-full bg-[var(--vermilion)]" aria-hidden="true" />}
@@ -196,16 +253,41 @@ export function AiAuditTool({
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          data-testid="ai-audit-btn"
-          disabled={Boolean(busy) || !text.trim()}
-          onClick={() => void onAudit(text)}
-          className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-7 py-3.5 text-[13.5px] font-bold text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <Sparkles className="h-4 w-4" aria-hidden="true" />
-          Audit text
-        </button>
+        {mode === "changer" ? (
+          <>
+            <button
+              type="button"
+              data-testid="ai-clean-primary-btn"
+              disabled={Boolean(busy) || !text.trim()}
+              onClick={() => void onClean(text, options)}
+              className="btn-fill inline-flex items-center gap-2 bg-[var(--vermilion)] px-7 py-3.5 text-[13.5px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Wand2 className="h-4 w-4" aria-hidden="true" />
+              Clean AI patterns &amp; diff
+            </button>
+            <button
+              type="button"
+              data-testid="ai-audit-btn"
+              disabled={Boolean(busy) || !text.trim()}
+              onClick={() => void onAudit(text)}
+              className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-5 py-3.5 text-[13px] font-bold text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              Audit only
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            data-testid="ai-audit-btn"
+            disabled={Boolean(busy) || !text.trim()}
+            onClick={() => void onAudit(text)}
+            className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-7 py-3.5 text-[13.5px] font-bold text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            Audit text
+          </button>
+        )}
 
         <button
           type="button"
@@ -261,7 +343,7 @@ export function AiAuditTool({
             </div>
           )}
 
-          {/* Verdict & Dual Meters */}
+          {/* Verdict, Flagged AI Content %, Dual Meters & Category Breakdown */}
           {activeReport.errors.length === 0 && lvl && (
             <section className="rounded-[24px] border border-[var(--line-strong)] bg-[var(--surface)] p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
@@ -279,7 +361,53 @@ export function AiAuditTool({
                 </span>
               </div>
 
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              {/* Flagged AI Content Percentage Coverage */}
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <Label>Flagged AI Content (Words)</Label>
+                    <span
+                      data-testid="ai-flagged-word-pct"
+                      className="font-mono-d text-[18px] font-bold tabular-nums text-[var(--accent-ink)]"
+                    >
+                      {activeReport.flagged_word_pct}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]" aria-hidden="true">
+                    <div
+                      className="h-full rounded-full bg-[var(--vermilion)] transition-[width] duration-300"
+                      style={{ width: `${activeReport.flagged_word_pct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11.5px] text-[var(--ink-2)]">
+                    Share of words sitting inside sentences that triggered ≥1 AI or humanizer heuristic.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <Label>Flagged Sentences</Label>
+                    <span
+                      data-testid="ai-flagged-sentence-pct"
+                      className="font-mono-d text-[18px] font-bold tabular-nums text-[var(--ink)]"
+                    >
+                      {activeReport.flagged_sentence_pct}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--paper-2)]" aria-hidden="true">
+                    <div
+                      className="h-full rounded-full bg-[var(--ink)] transition-[width] duration-300"
+                      style={{ width: `${activeReport.flagged_sentence_pct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11.5px] text-[var(--ink-2)]">
+                    {activeReport.sentences.filter((s) => s.flagged).length} of {activeReport.sentences.length}{" "}
+                    sentence(s) flagged — click any highlighted sentence below to rewrite it.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <SegmentedMeter
                   label="Overall AI Signals"
                   score={activeReport.ai_score}
@@ -293,6 +421,25 @@ export function AiAuditTool({
                   caption="Detects forced casual hooks, contrastive 'not just X, it's Y' pivots, artificial seesaw rhythm and synonym cycling."
                 />
               </div>
+
+              {categoryEntries.length > 0 && (
+                <div className="mt-5 border-t border-[var(--line)] pt-4">
+                  <Label>Category breakdown</Label>
+                  <ul data-testid="ai-category-breakdown" className="mt-2.5 flex flex-wrap gap-2">
+                    {categoryEntries.map(([cat, cnt]) => (
+                      <li
+                        key={cat}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1 font-mono-d text-[11px]"
+                      >
+                        <span className="font-semibold text-[var(--ink)]">{cat}</span>
+                        <span className="rounded-full bg-[var(--tint-accent)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
+                          {cnt}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {activeReport.warnings.length > 0 && (
                 <div className="mt-4 space-y-2">
@@ -335,6 +482,121 @@ export function AiAuditTool({
             </section>
           )}
 
+          {/* Interactive Highlighted Sentence Map & Per-Sentence Rewrite */}
+          {activeReport.errors.length === 0 && activeReport.sentences.length > 0 && (
+            <section
+              data-testid="ai-sentence-map"
+              className="rounded-[24px] border border-[var(--line-strong)] bg-[var(--surface)] p-6 shadow-[var(--shadow-soft)]"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] pb-4">
+                <div>
+                  <Label>Sentence-by-Sentence Highlighted Map</Label>
+                  <h2 className="font-serif-d mt-1 text-[22px] font-bold leading-tight">
+                    Inspect &amp; rewrite individual sentences
+                  </h2>
+                </div>
+                <span className="font-mono-d text-[10.5px] uppercase tracking-wider text-[var(--ink-3)]">
+                  Click any highlighted sentence
+                </span>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-1.5 leading-[1.9]">
+                {activeReport.sentences.map((s) => {
+                  const isSel = selectedSentIdx === s.index;
+                  return (
+                    <button
+                      key={s.index}
+                      type="button"
+                      data-testid={`ai-sent-${s.index}`}
+                      aria-pressed={isSel}
+                      onClick={() => selectSentence(s.index)}
+                      className={`inline rounded-lg px-2 py-1 text-left text-[13.5px] transition-colors ${
+                        s.flagged
+                          ? isSel
+                            ? "border border-[var(--vermilion)] bg-[var(--vermilion)] text-white"
+                            : "border border-[var(--vermilion)]/45 bg-[var(--tint-accent)] text-[var(--ink)] hover:border-[var(--vermilion)]"
+                          : isSel
+                            ? "border border-[var(--ink)] bg-[var(--paper-2)] text-[var(--ink)]"
+                            : "border border-transparent text-[var(--ink-2)] hover:bg-[var(--paper)]"
+                      }`}
+                    >
+                      {s.text}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedSentence && (
+                <div
+                  data-testid="ai-sentence-drawer"
+                  className="mt-5 rounded-2xl border border-[var(--line-strong)] bg-[var(--paper)] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono-d text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-ink)]">
+                        <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                        Sentence #{selectedSentence.index + 1} · {selectedSentence.ai_signals} signal(s)
+                      </span>
+                      {selectedSentence.categories.map((cat) => (
+                        <span
+                          key={cat}
+                          className="rounded-full border border-[var(--line-strong)] bg-[var(--surface)] px-2 py-0.5 font-mono-d text-[10px] font-semibold"
+                        >
+                          {cat}
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close sentence editor"
+                      onClick={() => setSelectedSentIdx(null)}
+                      className="rounded-full p-1 text-[var(--ink-3)] hover:text-[var(--ink)]"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {selectedSentence.suggested_rewrite && (
+                    <p className="mt-2.5 text-[12px] text-[var(--ink-2)]">
+                      Pre-filled with MetScar&apos;s deterministic plain-English suggestion — edit freely before
+                      applying:
+                    </p>
+                  )}
+
+                  <textarea
+                    rows={3}
+                    aria-label={`Edit sentence ${selectedSentence.index + 1}`}
+                    data-testid="ai-sentence-draft-input"
+                    value={sentenceDraft}
+                    onChange={(e) => setSentenceDraft(e.target.value)}
+                    className="mt-2 w-full rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[var(--ink)]"
+                  />
+
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      data-testid="ai-apply-sentence-btn"
+                      disabled={!sentenceDraft.trim() || sentenceDraft.trim() === selectedSentence.text}
+                      onClick={applySentenceRewrite}
+                      className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-4 py-2 text-[12.5px] font-bold text-[var(--paper)] disabled:opacity-45"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" /> Apply rewrite &amp; re-audit
+                    </button>
+                    {selectedSentence.suggested_rewrite && sentenceDraft !== selectedSentence.suggested_rewrite && (
+                      <button
+                        type="button"
+                        onClick={() => setSentenceDraft(selectedSentence.suggested_rewrite ?? selectedSentence.text)}
+                        className="font-mono-d text-[11px] font-semibold text-[var(--accent-ink)] underline underline-offset-4"
+                      >
+                        Reset to suggested rewrite
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Deterministic AI Pattern Cleaner Panel */}
           {activeReport.errors.length === 0 && (
             <section
@@ -343,7 +605,7 @@ export function AiAuditTool({
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] pb-4">
                 <div>
-                  <Label>Deterministic Offline Cleaner</Label>
+                  <Label>Deterministic Offline Pattern Changer</Label>
                   <h2 className="font-serif-d mt-1 text-[24px] font-bold leading-tight">
                     Strip cleanable AI &amp; humanizer tells
                   </h2>
@@ -372,9 +634,14 @@ export function AiAuditTool({
                       "Removes injected faux-casual openers ('Honestly,', 'Here's the thing:', 'Sound familiar?', 'Look,', 'At the end of the day,') and re-capitalizes sentences.",
                     ],
                     [
+                      "rewrite_contrastive",
+                      "Rewrite contrastive 'not just X, it's Y' pivots",
+                      "Converts dramatic AI-humanizer contrasts ('it's not just about X — it's about Y', 'less about X and more about Y') into direct plain prose.",
+                    ],
+                    [
                       "replace_ai_phrases",
-                      "Replace 45+ AI vocabulary & filler phrases",
-                      "Swaps overused AI clichés ('leverage' → 'use', 'robust' → 'reliable', 'cutting-edge' → 'modern', 'seamlessly' → 'smoothly') while preserving letter case.",
+                      "Replace 95+ AI vocabulary & filler phrases",
+                      "Swaps overused AI clichés ('leverage' → 'use', 'robust' → 'reliable', 'paradigm shift' → 'major change', 'seamlessly' → 'smoothly') preserving letter case.",
                     ],
                     [
                       "ease_formatting",
@@ -413,13 +680,13 @@ export function AiAuditTool({
                   Clean AI patterns &amp; re-audit
                 </button>
                 <p className="text-[12px] leading-relaxed text-[var(--ink-2)]">
-                  Structural patterns (Contrastive Cadence, Synonym Cycling, Seesaw Rhythm) are flagged below for manual editing.
+                  Document-wide rhythm patterns (Synonym Cycling, Seesaw Rhythm) remain flagged below for manual editing.
                 </p>
               </div>
             </section>
           )}
 
-          {/* Cleaned Output & Before/After Second-Pass Re-Audit */}
+          {/* Cleaned Output, Word-Level Diff & Before/After Second-Pass Re-Audit */}
           {cleanOutcome && (
             <section
               data-testid="ai-clean-result"
@@ -438,6 +705,9 @@ export function AiAuditTool({
                   </span>
                   <span className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1">
                     Humanizer: {cleanOutcome.before.humanizer_score} → {cleanOutcome.after.humanizer_score}
+                  </span>
+                  <span className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1">
+                    Flagged: {cleanOutcome.before.flagged_word_pct}% → {cleanOutcome.after.flagged_word_pct}%
                   </span>
                 </div>
               </div>
@@ -466,6 +736,41 @@ export function AiAuditTool({
                 <p className="mt-4 text-[13.5px] text-[var(--ink-2)]">
                   No auto-cleanable items matched your selected checkboxes. Remaining items below are structural and require manual editing.
                 </p>
+              )}
+
+              {/* Word-Level Before/After Diff (strictly React text nodes — zero HTML injection) */}
+              {cleanOutcome.diff.length > 0 && (
+                <div className="mt-5">
+                  <Label>Word-level diff</Label>
+                  <div
+                    data-testid="ai-word-diff"
+                    className="mt-2 whitespace-pre-wrap rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 text-[13.5px] leading-[1.85] [overflow-wrap:anywhere]"
+                  >
+                    {cleanOutcome.diff.map((seg, idx) => {
+                      if (seg.kind === "removed") {
+                        return (
+                          <del
+                            key={idx}
+                            className="rounded bg-[var(--tint-bad)] px-0.5 text-[var(--bad)] line-through decoration-[var(--bad)]/70"
+                          >
+                            {seg.text}
+                          </del>
+                        );
+                      }
+                      if (seg.kind === "added") {
+                        return (
+                          <ins
+                            key={idx}
+                            className="rounded bg-[var(--tint-good)] px-0.5 font-medium text-[var(--good)] no-underline"
+                          >
+                            {seg.text}
+                          </ins>
+                        );
+                      }
+                      return <span key={idx}>{seg.text}</span>;
+                    })}
+                  </div>
+                </div>
               )}
 
               <div className="mt-5">
