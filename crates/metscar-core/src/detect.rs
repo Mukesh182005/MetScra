@@ -68,7 +68,10 @@ pub fn detect(bytes: &[u8], file_name: &str) -> Result<Detection, DetectError> {
             ));
         }
     }
-    Ok(Detection { file_type, warnings })
+    Ok(Detection {
+        file_type,
+        warnings,
+    })
 }
 
 fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
@@ -111,7 +114,9 @@ fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
     if is_mpeg_audio_sync(bytes) {
         return Ok(FileType::Mp3);
     }
-    let head = bytes.get(..bytes.len().min(PDF_HEADER_SEARCH)).unwrap_or(bytes);
+    let head = bytes
+        .get(..bytes.len().min(PDF_HEADER_SEARCH))
+        .unwrap_or(bytes);
     if find(head, PDF_MAGIC).is_some() {
         return Ok(FileType::Pdf);
     }
@@ -269,11 +274,17 @@ mod tests {
 
     #[test]
     fn detects_each_supported_type() {
-        assert_eq!(kind(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], "a.jpg"), Ok(FileType::Jpeg));
+        assert_eq!(
+            kind(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], "a.jpg"),
+            Ok(FileType::Jpeg)
+        );
         assert_eq!(kind(PNG_MAGIC, "a.png"), Ok(FileType::Png));
         assert_eq!(kind(b"%PDF-1.7\n", "a.pdf"), Ok(FileType::Pdf));
         assert_eq!(kind(&docx_bytes(true), "a.docx"), Ok(FileType::Docx));
-        assert_eq!(kind("hello ಕನ್ನಡ\r\n".as_bytes(), "a.txt"), Ok(FileType::Text));
+        assert_eq!(
+            kind("hello ಕನ್ನಡ\r\n".as_bytes(), "a.txt"),
+            Ok(FileType::Text)
+        );
     }
 
     #[test]
@@ -294,38 +305,133 @@ mod tests {
 
     #[test]
     fn matching_extension_gives_no_warning() {
-        assert_eq!(detect(b"%PDF-1.7", "doc.PDF").map(|d| d.warnings.len()), Ok(0));
+        assert_eq!(
+            detect(b"%PDF-1.7", "doc.PDF").map(|d| d.warnings.len()),
+            Ok(0)
+        );
     }
 
     #[test]
     fn plain_zip_is_not_docx() {
-        assert!(matches!(kind(&docx_bytes(false), "a.docx"), Err(DetectError::Unsupported(_))));
+        assert!(matches!(
+            kind(&docx_bytes(false), "a.docx"),
+            Err(DetectError::Unsupported(_))
+        ));
     }
 
     #[test]
     fn broken_zip_is_unsupported_not_a_panic() {
-        assert!(matches!(kind(b"PK\x03\x04garbage", "a.docx"), Err(DetectError::Unsupported(_))));
+        assert!(matches!(
+            kind(b"PK\x03\x04garbage", "a.docx"),
+            Err(DetectError::Unsupported(_))
+        ));
     }
 
     #[test]
     fn empty_and_oversized_are_rejected() {
         assert_eq!(kind(b"", "a.txt"), Err(DetectError::Empty));
         let big = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
-        assert!(matches!(kind(&big, "a.txt"), Err(DetectError::TooLarge { .. })));
+        assert!(matches!(
+            kind(&big, "a.txt"),
+            Err(DetectError::TooLarge { .. })
+        ));
     }
 
     #[test]
     fn binary_is_unsupported() {
-        assert!(matches!(kind(&[0, 1, 2, 3, 0xFE], "a.bin"), Err(DetectError::Unsupported(_))));
-        assert!(matches!(kind(b"abc\0def", "a.txt"), Err(DetectError::Unsupported(_))));
+        assert!(matches!(
+            kind(&[0, 1, 2, 3, 0xFE], "a.bin"),
+            Err(DetectError::Unsupported(_))
+        ));
+        assert!(matches!(
+            kind(b"abc\0def", "a.txt"),
+            Err(DetectError::Unsupported(_))
+        ));
     }
 
     #[test]
     fn text_encodings() {
-        assert_eq!(text_encoding(b"\xEF\xBB\xBFhi"), Some(TextEncoding::Utf8Bom));
-        assert_eq!(text_encoding(b"\xFF\xFEh\0i\0"), Some(TextEncoding::Utf16Le));
-        assert_eq!(text_encoding(b"\xFE\xFF\0h\0i"), Some(TextEncoding::Utf16Be));
+        assert_eq!(
+            text_encoding(b"\xEF\xBB\xBFhi"),
+            Some(TextEncoding::Utf8Bom)
+        );
+        assert_eq!(
+            text_encoding(b"\xFF\xFEh\0i\0"),
+            Some(TextEncoding::Utf16Le)
+        );
+        assert_eq!(
+            text_encoding(b"\xFE\xFF\0h\0i"),
+            Some(TextEncoding::Utf16Be)
+        );
         assert_eq!(text_encoding(b"\xFF\xFEh"), None); // odd length
         assert_eq!(text_encoding(&[0xC3, 0x28]), None); // invalid UTF-8
+    }
+
+    #[test]
+    fn detects_all_audio_and_video_magic_signatures() {
+        // MP3 (ID3 header + raw MPEG frame sync)
+        assert_eq!(
+            kind(b"ID3\x04\x00\x00\x00\x00\x00\x00", "track.mp3"),
+            Ok(FileType::Mp3)
+        );
+        assert_eq!(
+            kind(&[0xFF, 0xFB, 0x90, 0xC4, 0, 0], "raw.mp3"),
+            Ok(FileType::Mp3)
+        );
+        // M4A (ISO-BMFF ftyp with M4A brand)
+        assert_eq!(
+            kind(b"\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A ", "voice.m4a"),
+            Ok(FileType::M4a)
+        );
+        // WAV (RIFF....WAVE)
+        assert_eq!(
+            kind(b"RIFF\x24\x00\x00\x00WAVEfmt ", "clip.wav"),
+            Ok(FileType::Wav)
+        );
+        // FLAC
+        assert_eq!(
+            kind(b"fLaC\x80\x00\x00\x22", "master.flac"),
+            Ok(FileType::Flac)
+        );
+        // OGG / Opus
+        assert_eq!(kind(b"OggS\x00\x02\x00\x00", "note.ogg"), Ok(FileType::Ogg));
+        // MP4 / MOV video (ISO-BMFF ftyp non-M4A brand)
+        assert_eq!(
+            kind(b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", "video.mp4"),
+            Ok(FileType::Mp4)
+        );
+        assert_eq!(
+            kind(b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ", "shot.mov"),
+            Ok(FileType::Mp4)
+        );
+        // WebM / MKV (EBML)
+        assert_eq!(
+            kind(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86], "clip.webm"),
+            Ok(FileType::Webm)
+        );
+        assert_eq!(
+            kind(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86], "clip.mkv"),
+            Ok(FileType::Webm)
+        );
+    }
+
+    #[test]
+    fn audio_video_negative_truncated_and_utf16_disambiguation() {
+        // UTF-16 LE BOM (0xFF 0xFE) must NOT be misclassified as raw MPEG audio sync
+        assert_eq!(kind(b"\xFF\xFEH\x00i\x00", "notes.txt"), Ok(FileType::Text));
+        // RIFF WEBP must NOT be misclassified as WAV
+        assert!(matches!(
+            kind(b"RIFF\x24\x00\x00\x00WEBPVP8 ", "pic.webp"),
+            Err(DetectError::Unsupported(_))
+        ));
+        // Truncated ftyp (< 12 bytes) must NOT panic or match MP4
+        assert!(matches!(
+            kind(b"\x00\x00\x00\x08ftyp", "tiny.mp4"),
+            Err(DetectError::Unsupported(_))
+        ));
+        // Renamed WAV disguised as .mp4 triggers warning and trusts WAV content
+        let d = detect(b"RIFF\x24\x00\x00\x00WAVEfmt ", "disguised.mp4");
+        assert_eq!(d.as_ref().map(|x| x.file_type), Ok(FileType::Wav));
+        assert_eq!(d.as_ref().map(|x| x.warnings.len()), Ok(1));
     }
 }

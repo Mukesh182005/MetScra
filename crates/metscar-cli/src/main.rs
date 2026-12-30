@@ -60,7 +60,9 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(_) => {
             let mut report = Report::new(&display_name(&args.file), 0);
-            report.errors.push("Internal error (panic) while processing the file.".into());
+            report
+                .errors
+                .push("Internal error (panic) while processing the file.".into());
             report.status = Some(Status::Error);
             print_report(&report, args.json, None);
             ExitCode::from(2)
@@ -88,7 +90,9 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
             "--remove-joiners" => remove_joiners = true,
             "--approve-all" if command == "clean" => approve_all = true,
             "--approve" if command == "clean" => {
-                let list = it.next().ok_or("--approve needs comma-separated finding ids")?;
+                let list = it
+                    .next()
+                    .ok_or("--approve needs comma-separated finding ids")?;
                 for id in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     approve_ids.push(id.to_owned());
                 }
@@ -252,11 +256,14 @@ fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
         .create_new(true)
         .open(path)
         .map_err(|e| format!("Will not write {}: {e}", path.display()))?;
-    f.write_all(data).map_err(|e| format!("Writing {} failed: {e}", path.display()))
+    f.write_all(data)
+        .map_err(|e| format!("Writing {} failed: {e}", path.display()))
 }
 
 fn display_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn exit_for(status: Option<Status>) -> ExitCode {
@@ -279,7 +286,10 @@ fn print_report(report: &Report, json: bool, written: Option<&Path>) {
     println!("Type:   {}", report.file_type.label());
     println!("Size:   {} bytes", report.size);
     for f in &report.before {
-        println!("  [{:?}] {} = {}  ({})", f.risk, f.field, f.value, f.explanation);
+        println!(
+            "  [{:?}] {} = {}  ({})",
+            f.risk, f.field, f.value, f.explanation
+        );
     }
     for w in &report.warnings {
         println!("Warning: {w}");
@@ -293,5 +303,92 @@ fn print_report(report: &Report, json: bool, written: Option<&Path>) {
     if let Some(p) = written {
         println!("Saved:  {}", p.display());
         println!("No known risky fields found by MetScar.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec_s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_inspect_clean_and_edit_arguments() {
+        let ins = parse_args(vec_s(&[
+            "inspect",
+            "photo.jpg",
+            "--remove-joiners",
+            "--json",
+        ]));
+        let Ok(ins) = ins else {
+            assert!(ins.is_ok(), "inspect args should parse");
+            return;
+        };
+        assert_eq!(ins.command, "inspect");
+        assert_eq!(ins.file, PathBuf::from("photo.jpg"));
+        assert!(ins.remove_joiners);
+        assert!(ins.json);
+
+        let cln = parse_args(vec_s(&[
+            "clean",
+            "doc.pdf",
+            "--mode",
+            "pdf-sanitize",
+            "--out",
+            "out_dir",
+            "--approve",
+            "f-0, f-1",
+            "--approve-all",
+            "--json",
+        ]));
+        let Ok(cln) = cln else {
+            assert!(cln.is_ok(), "clean args should parse");
+            return;
+        };
+        assert_eq!(cln.mode, CleanMode::PdfSanitize);
+        assert_eq!(cln.out_dir, Some(PathBuf::from("out_dir")));
+        assert_eq!(cln.approve_ids, vec_s(&["f-0", "f-1"]));
+        assert!(cln.approve_all);
+
+        let ed = parse_args(vec_s(&[
+            "edit",
+            "song.mp3",
+            "--patch",
+            r#"{"fields":{"title":"Dawn"}}"#,
+            "--out",
+            "edited",
+        ]));
+        let Ok(ed) = ed else {
+            assert!(ed.is_ok(), "edit args should parse");
+            return;
+        };
+        assert_eq!(ed.command, "edit");
+        assert!(ed.patch_json.is_some());
+        assert_eq!(ed.out_dir, Some(PathBuf::from("edited")));
+    }
+
+    #[test]
+    fn rejects_invalid_cli_commands_and_flags() {
+        assert!(parse_args(vec_s(&["bogus", "a.png"])).is_err());
+        assert!(parse_args(vec_s(&["inspect"])).is_err());
+        assert!(parse_args(vec_s(&["inspect", "a.png", "b.png"])).is_err());
+        assert!(parse_args(vec_s(&["clean", "a.png", "--mode", "nope"])).is_err());
+        assert!(parse_args(vec_s(&["inspect", "a.png", "--out", "dir"])).is_err());
+        assert!(parse_args(vec_s(&["inspect", "a.png", "--unknown"])).is_err());
+    }
+
+    #[test]
+    fn maps_statuses_to_expected_exit_codes_and_display_names() {
+        assert_eq!(exit_for(None), ExitCode::SUCCESS);
+        assert_eq!(exit_for(Some(Status::Pass)), ExitCode::SUCCESS);
+        assert_eq!(exit_for(Some(Status::PassWithWarnings)), ExitCode::SUCCESS);
+        assert_eq!(exit_for(Some(Status::Fail)), ExitCode::from(1));
+        assert_eq!(exit_for(Some(Status::Error)), ExitCode::from(2));
+        assert_eq!(
+            display_name(Path::new("/tmp/sample.clean.png")),
+            "sample.clean.png"
+        );
     }
 }

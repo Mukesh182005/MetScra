@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   Check,
@@ -141,10 +141,12 @@ export function AiAuditTool({
   const wordCount = useMemo(() => (text.trim() ? text.trim().split(/\s+/).length : 0), [text]);
 
   // Keep sentence drawer cleanly synced when report changes
-  useEffect(() => {
+  const [prevReport, setPrevReport] = useState(activeReport);
+  if (activeReport !== prevReport) {
+    setPrevReport(activeReport);
     setSelectedSentIdx(null);
     setSentenceDraft("");
-  }, [activeReport]);
+  }
 
   const filteredFindings = useMemo(() => {
     if (!activeReport) return [];

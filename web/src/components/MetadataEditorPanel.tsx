@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -209,12 +209,14 @@ export function MetadataEditorPanel({
   const nextRowId = useRef(1);
 
   const reportKey = `${kind}:${report ? `${report.file_name}:${report.size}:${report.before.length}` : ""}`;
-  useEffect(() => {
+  const [prevReportKey, setPrevReportKey] = useState(reportKey);
+  if (reportKey !== prevReportKey) {
+    setPrevReportKey(reportKey);
     const seeded = extractInitialFields(kind, report);
     setValues(seeded);
     setInitialValues(seeded);
     setCustomRows([]);
-  }, [reportKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   const isSupportedFile = Boolean(report && schema.supportedTypes.includes(report.file_type));
   const hasErrors = Boolean(report && report.errors.length > 0);

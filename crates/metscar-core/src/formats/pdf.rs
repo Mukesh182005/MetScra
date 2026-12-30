@@ -539,8 +539,8 @@ fn encode_pdf_string(s: &str) -> Object {
 }
 
 fn load_and_guard(bytes: &[u8]) -> Result<Document, String> {
-    let doc = Document::load_mem(bytes)
-        .map_err(|e| format!("Could not parse PDF document: {e}"))?;
+    let doc =
+        Document::load_mem(bytes).map_err(|e| format!("Could not parse PDF document: {e}"))?;
 
     if doc.is_encrypted() || doc.trailer.has(b"Encrypt") {
         return Err(
@@ -647,7 +647,8 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
                     continue;
                 }
                 info_keys_found.push(format!("{key_str} = {}", sanitize_value(&val_str)));
-                let mut f = make_finding(findings.len(), "PDF Info", &key_str, &val_str, "PDF /Info");
+                let mut f =
+                    make_finding(findings.len(), "PDF Info", &key_str, &val_str, "PDF /Info");
                 f.removable = true;
                 findings.push(f);
             }
@@ -854,7 +855,10 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
 
         // Form field values (/V on a field with /FT or /T)
         if dict.has(b"V") && (dict.has(b"FT") || dict.has(b"T")) && !name_eq(dict, b"FT", b"Sig") {
-            let val = dict.get(b"V").map(|v| pdf_object_to_text(doc, v)).unwrap_or_default();
+            let val = dict
+                .get(b"V")
+                .map(|v| pdf_object_to_text(doc, v))
+                .unwrap_or_default();
             if !val.trim().is_empty() {
                 form_values += 1;
             }
@@ -899,9 +903,21 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
         // Embedded image XObjects (all filters, plus deep JPEG/JP2 metadata inspection)
         if let Object::Stream(stream) = obj {
             if name_eq(&stream.dict, b"Subtype", b"Image") {
-                let w = stream.dict.get(b"Width").map(|v| pdf_object_to_text(doc, v)).unwrap_or_else(|_| "?".into());
-                let h = stream.dict.get(b"Height").map(|v| pdf_object_to_text(doc, v)).unwrap_or_else(|_| "?".into());
-                let cs = stream.dict.get(b"ColorSpace").map(|v| pdf_object_to_text(doc, v)).unwrap_or_else(|_| "?".into());
+                let w = stream
+                    .dict
+                    .get(b"Width")
+                    .map(|v| pdf_object_to_text(doc, v))
+                    .unwrap_or_else(|_| "?".into());
+                let h = stream
+                    .dict
+                    .get(b"Height")
+                    .map(|v| pdf_object_to_text(doc, v))
+                    .unwrap_or_else(|_| "?".into());
+                let cs = stream
+                    .dict
+                    .get(b"ColorSpace")
+                    .map(|v| pdf_object_to_text(doc, v))
+                    .unwrap_or_else(|_| "?".into());
                 let filter = filter_label(&stream.dict);
                 images_list.push(DetailItem {
                     label: format!("Image XObject {} {}", id.0, id.1),
@@ -927,7 +943,9 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
                             }
                         }
                     }
-                } else if is_jpx_filter(&stream.dict) && contains_subslice(&stream.content, b"<x:xmpmeta") {
+                } else if is_jpx_filter(&stream.dict)
+                    && contains_subslice(&stream.content, b"<x:xmpmeta")
+                {
                     findings.push(build_with_assessment(
                         findings.len(),
                         "Embedded JP2 Image XMP",
@@ -961,7 +979,8 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
     let mut text_chars_so_far: usize = 0;
 
     for (&page_num, &page_id) in &pages {
-        let dims = page_dimensions(doc, page_id).unwrap_or_else(|| "Inherited / unspecified".into());
+        let dims =
+            page_dimensions(doc, page_id).unwrap_or_else(|| "Inherited / unspecified".into());
         if page_items.len() < 100 {
             page_items.push(DetailItem {
                 label: format!("Page {page_num}"),
@@ -1045,7 +1064,10 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
             format!("{hidden_ocg_count} layer(s) hidden by default")
         } else {
             let list: Vec<&str> = ocg_names.iter().take(10).map(String::as_str).collect();
-            format!("Layers: {} ({hidden_ocg_count} hidden by default)", list.join(", "))
+            format!(
+                "Layers: {} ({hidden_ocg_count} hidden by default)",
+                list.join(", ")
+            )
         };
         findings.push(build_with_assessment(
             findings.len(),
@@ -1222,16 +1244,50 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
         .collect();
 
     details.summary = vec![
-        DetailItem { label: "PDF version".into(), value: doc.version.clone() },
-        DetailItem { label: "Pages".into(), value: pages.len().to_string() },
-        DetailItem { label: "Indirect objects".into(), value: doc.objects.len().to_string() },
-        DetailItem { label: "Linearised (fast web view)".into(), value: if is_linearized { "Yes".into() } else { "No".into() } },
-        DetailItem { label: "%%EOF markers".into(), value: eof_count.to_string() },
-        DetailItem { label: "Embedded fonts".into(), value: fonts_list.len().to_string() },
-        DetailItem { label: "Embedded images".into(), value: images_list.len().to_string() },
-        DetailItem { label: "Tagged table elements".into(), value: table_elem_count.to_string() },
-        DetailItem { label: "Trailer keys".into(), value: trailer_keys.join(", ") },
-        DetailItem { label: "Catalog (/Root) keys".into(), value: catalog_keys.join(", ") },
+        DetailItem {
+            label: "PDF version".into(),
+            value: doc.version.clone(),
+        },
+        DetailItem {
+            label: "Pages".into(),
+            value: pages.len().to_string(),
+        },
+        DetailItem {
+            label: "Indirect objects".into(),
+            value: doc.objects.len().to_string(),
+        },
+        DetailItem {
+            label: "Linearised (fast web view)".into(),
+            value: if is_linearized {
+                "Yes".into()
+            } else {
+                "No".into()
+            },
+        },
+        DetailItem {
+            label: "%%EOF markers".into(),
+            value: eof_count.to_string(),
+        },
+        DetailItem {
+            label: "Embedded fonts".into(),
+            value: fonts_list.len().to_string(),
+        },
+        DetailItem {
+            label: "Embedded images".into(),
+            value: images_list.len().to_string(),
+        },
+        DetailItem {
+            label: "Tagged table elements".into(),
+            value: table_elem_count.to_string(),
+        },
+        DetailItem {
+            label: "Trailer keys".into(),
+            value: trailer_keys.join(", "),
+        },
+        DetailItem {
+            label: "Catalog (/Root) keys".into(),
+            value: catalog_keys.join(", "),
+        },
     ];
 
     if !page_items.is_empty() {
@@ -1258,7 +1314,10 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
             items: uris
                 .iter()
                 .enumerate()
-                .map(|(i, u)| DetailItem { label: format!("URI #{}", i + 1), value: u.clone() })
+                .map(|(i, u)| DetailItem {
+                    label: format!("URI #{}", i + 1),
+                    value: u.clone(),
+                })
                 .collect(),
         });
     }
@@ -1268,7 +1327,10 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
             items: info_keys_found
                 .into_iter()
                 .enumerate()
-                .map(|(i, v)| DetailItem { label: format!("Entry #{}", i + 1), value: v })
+                .map(|(i, v)| DetailItem {
+                    label: format!("Entry #{}", i + 1),
+                    value: v,
+                })
                 .collect(),
         });
     }
@@ -1277,7 +1339,10 @@ fn analyze(doc: &Document, raw_bytes: &[u8]) -> Result<PdfInspect, String> {
             title: "Object Types Breakdown".into(),
             items: type_counts
                 .into_iter()
-                .map(|(k, v)| DetailItem { label: k, value: v.to_string() })
+                .map(|(k, v)| DetailItem {
+                    label: k,
+                    value: v.to_string(),
+                })
                 .collect(),
         });
     }
@@ -1436,7 +1501,9 @@ fn page_dimensions(doc: &Document, page_id: ObjectId) -> Option<String> {
                     let h_pt = (y1 - y0).abs();
                     let w_mm = w_pt * 25.4 / 72.0;
                     let h_mm = h_pt * 25.4 / 72.0;
-                    return Some(format!("{w_pt:.0} × {h_pt:.0} pt ({w_mm:.0} × {h_mm:.0} mm)"));
+                    return Some(format!(
+                        "{w_pt:.0} × {h_pt:.0} pt ({w_mm:.0} × {h_mm:.0} mm)"
+                    ));
                 }
             }
         }
@@ -1559,7 +1626,8 @@ fn decode_pdf_stream_bounded(stream: &Stream, label: &str) -> Result<Vec<u8>, St
     let is_flate = match stream.dict.get(b"Filter") {
         Ok(Object::Name(n)) => n.as_slice() == b"FlateDecode",
         Ok(Object::Array(arr)) => {
-            arr.len() == 1 && matches!(arr.first(), Some(Object::Name(n)) if n.as_slice() == b"FlateDecode")
+            arr.len() == 1
+                && matches!(arr.first(), Some(Object::Name(n)) if n.as_slice() == b"FlateDecode")
         }
         Err(_) => false,
         Ok(_) => return Err(format!("Unsupported compression filter in {label}.")),
@@ -1567,7 +1635,10 @@ fn decode_pdf_stream_bounded(stream: &Stream, label: &str) -> Result<Vec<u8>, St
 
     if !is_flate {
         if stream.content.len() > MAX_METADATA_TEXT_BYTES {
-            return Err(format!("{label} exceeds {} MB safety limit.", MAX_METADATA_TEXT_BYTES / 1_048_576));
+            return Err(format!(
+                "{label} exceeds {} MB safety limit.",
+                MAX_METADATA_TEXT_BYTES / 1_048_576
+            ));
         }
         return Ok(stream.content.clone());
     }
@@ -1579,7 +1650,10 @@ fn decode_pdf_stream_bounded(stream: &Stream, label: &str) -> Result<Vec<u8>, St
         .read_to_end(&mut out)
         .map_err(|e| format!("Corrupt FlateDecode stream in {label}: {e}"))?;
     if out.len() > MAX_METADATA_TEXT_BYTES {
-        return Err(format!("{label} decompressed beyond {} MB safety limit.", MAX_METADATA_TEXT_BYTES / 1_048_576));
+        return Err(format!(
+            "{label} decompressed beyond {} MB safety limit.",
+            MAX_METADATA_TEXT_BYTES / 1_048_576
+        ));
     }
     Ok(out)
 }
@@ -1632,10 +1706,7 @@ fn trailing_bytes_after_last_eof(bytes: &[u8]) -> usize {
         return 0;
     };
     let after = bytes.get(last_pos + needle.len()..).unwrap_or(&[]);
-    let trimmed = after
-        .iter()
-        .skip_while(|b| b.is_ascii_whitespace())
-        .count();
+    let trimmed = after.iter().skip_while(|b| b.is_ascii_whitespace()).count();
     trimmed
 }
 
@@ -1647,7 +1718,10 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
     if needle.is_empty() || haystack.len() < needle.len() {
         return 0;
     }
-    haystack.windows(needle.len()).filter(|w| *w == needle).count()
+    haystack
+        .windows(needle.len())
+        .filter(|w| *w == needle)
+        .count()
 }
 
 #[cfg(test)]
@@ -1713,9 +1787,18 @@ mod tests {
         let ins = inspect(&pdf);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.field == "dc:creator" && f.value == "TEST_XMP_AUTHOR" && f.risk == Risk::High));
-            assert!(r.details.summary.iter().any(|d| d.label == "Pages" && d.value == "1"));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Author" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
+            assert!(r.findings.iter().any(|f| f.field == "dc:creator"
+                && f.value == "TEST_XMP_AUTHOR"
+                && f.risk == Risk::High));
+            assert!(r
+                .details
+                .summary
+                .iter()
+                .any(|d| d.label == "Pages" && d.value == "1"));
             assert!(!r.details.structure.is_empty());
         }
 
@@ -1725,7 +1808,11 @@ mod tests {
             let after = inspect(&c.bytes);
             assert!(after.is_ok());
             if let Ok(a) = after {
-                assert!(a.findings.is_empty(), "expected 0 findings after clean, got {:?}", a.findings);
+                assert!(
+                    a.findings.is_empty(),
+                    "expected 0 findings after clean, got {:?}",
+                    a.findings
+                );
             }
             assert!(!c.bytes.windows(11).any(|w| w == b"TEST_AUTHOR"));
             assert!(!c.bytes.windows(15).any(|w| w == b"TEST_XMP_AUTHOR"));
@@ -1739,7 +1826,10 @@ mod tests {
         let ins = inspect(&pdf);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field == "Trailing data after %%EOF" && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Trailing data after %%EOF" && f.risk == Risk::High));
         }
         let cleaned = clean(&pdf);
         assert!(cleaned.is_ok());
@@ -1762,7 +1852,10 @@ mod tests {
         let ins = inspect(&pdf);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(!r.findings.iter().any(|f| f.field == "Incremental Update History"));
+            assert!(!r
+                .findings
+                .iter()
+                .any(|f| f.field == "Incremental Update History"));
         }
     }
 
@@ -1817,7 +1910,11 @@ mod tests {
             let after = inspect(&s.bytes);
             assert!(after.is_ok());
             if let Ok(a) = after {
-                assert!(a.findings.is_empty(), "expected 0 findings after sanitize, got {:?}", a.findings);
+                assert!(
+                    a.findings.is_empty(),
+                    "expected 0 findings after sanitize, got {:?}",
+                    a.findings
+                );
             }
         }
 
@@ -1830,8 +1927,16 @@ mod tests {
         patch.fields.insert("author".into(), "Desk Lead".into());
         let ed = crate::edit(&buf, "atlas.pdf", &patch);
         assert_eq!(ed.report.status, Some(crate::Status::Pass));
-        assert!(ed.report.after.iter().any(|f| f.field == "Title" && f.value == "Field Atlas"));
-        assert!(ed.report.after.iter().any(|f| f.field == "Author" && f.value == "Desk Lead"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Title" && f.value == "Field Atlas"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Author" && f.value == "Desk Lead"));
         assert!(!ed.report.after.iter().any(|f| f.value == "OLD_AUTHOR"));
     }
 }

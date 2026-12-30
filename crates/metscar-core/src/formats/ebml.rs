@@ -86,7 +86,8 @@ fn read_vint_size(buf: &[u8], pos: usize) -> Option<(u64, usize, bool)> {
 }
 
 fn read_elem(buf: &[u8], pos: usize, limit: usize) -> Result<EbmlElem, String> {
-    let (id, id_len) = read_vint_id(buf, pos).ok_or_else(|| "Corrupt EBML element ID.".to_owned())?;
+    let (id, id_len) =
+        read_vint_id(buf, pos).ok_or_else(|| "Corrupt EBML element ID.".to_owned())?;
     let (size, size_len, unknown) =
         read_vint_size(buf, pos + id_len).ok_or_else(|| "Corrupt EBML element size.".to_owned())?;
     let data_start = pos + id_len + size_len;
@@ -145,10 +146,12 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
             let hdr_children = parse_children(bytes, el.data_start, el.data_end)?;
             for hc in hdr_children {
                 if hc.id == ID_DOC_TYPE {
-                    let dt = String::from_utf8_lossy(bytes.get(hc.data_start..hc.data_end).unwrap_or(&[]))
-                        .trim_matches('\0')
-                        .trim()
-                        .to_owned();
+                    let dt = String::from_utf8_lossy(
+                        bytes.get(hc.data_start..hc.data_end).unwrap_or(&[]),
+                    )
+                    .trim_matches('\0')
+                    .trim()
+                    .to_owned();
                     if !dt.is_empty() {
                         doc_type = dt;
                     }
@@ -182,7 +185,9 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
                     ID_VOID => ("Void", StructureAction::Info),
                     _ => ("Element", StructureAction::Kept),
                 };
-                if details.structure.len() < MAX_STRUCTURE_NODES && (sc.id != ID_CLUSTER || cluster_count <= 4) {
+                if details.structure.len() < MAX_STRUCTURE_NODES
+                    && (sc.id != ID_CLUSTER || cluster_count <= 4)
+                {
                     details.structure.push(StructureNode {
                         kind: "EBML Element".into(),
                         name: name.into(),
@@ -209,15 +214,30 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
     }
 
     details.summary = vec![
-        DetailItem { label: "EBML DocType".into(), value: doc_type.clone() },
-        DetailItem { label: "Media clusters".into(), value: cluster_count.to_string() },
-        DetailItem { label: "Metadata findings".into(), value: findings.len().to_string() },
+        DetailItem {
+            label: "EBML DocType".into(),
+            value: doc_type.clone(),
+        },
+        DetailItem {
+            label: "Media clusters".into(),
+            value: cluster_count.to_string(),
+        },
+        DetailItem {
+            label: "Metadata findings".into(),
+            value: findings.len().to_string(),
+        },
     ];
     details.contents.push(ContentSection {
         title: "EBML Container Summary".into(),
         items: vec![
-            DetailItem { label: "Format".into(), value: doc_type },
-            DetailItem { label: "Clusters (untouched)".into(), value: cluster_count.to_string() },
+            DetailItem {
+                label: "Format".into(),
+                value: doc_type,
+            },
+            DetailItem {
+                label: "Clusters (untouched)".into(),
+                value: cluster_count.to_string(),
+            },
         ],
     });
 
@@ -241,7 +261,13 @@ fn inspect_info(
             ID_TITLE => {
                 let val = decode_utf8(slice);
                 if !val.is_empty() {
-                    let mut f = make_finding(findings.len(), "EBML Info", "Title", &val, "WebM/MKV Info/Title");
+                    let mut f = make_finding(
+                        findings.len(),
+                        "EBML Info",
+                        "Title",
+                        &val,
+                        "WebM/MKV Info/Title",
+                    );
                     f.removable = true;
                     findings.push(f);
                 }
@@ -249,7 +275,13 @@ fn inspect_info(
             ID_MUXING_APP => {
                 let val = decode_utf8(slice);
                 if !val.is_empty() {
-                    let mut f = make_finding(findings.len(), "EBML Info", "Software", &val, "WebM/MKV Info/MuxingApp");
+                    let mut f = make_finding(
+                        findings.len(),
+                        "EBML Info",
+                        "Software",
+                        &val,
+                        "WebM/MKV Info/MuxingApp",
+                    );
                     f.removable = true;
                     findings.push(f);
                 }
@@ -257,7 +289,13 @@ fn inspect_info(
             ID_WRITING_APP => {
                 let val = decode_utf8(slice);
                 if !val.is_empty() {
-                    let mut f = make_finding(findings.len(), "EBML Info", "Encoder", &val, "WebM/MKV Info/WritingApp");
+                    let mut f = make_finding(
+                        findings.len(),
+                        "EBML Info",
+                        "Encoder",
+                        &val,
+                        "WebM/MKV Info/WritingApp",
+                    );
                     f.removable = true;
                     findings.push(f);
                 }
@@ -271,7 +309,13 @@ fn inspect_info(
                 } else {
                     format!("({} bytes)", slice.len())
                 };
-                let mut f = make_finding(findings.len(), "EBML Info", "DateTime", &val, "WebM/MKV Info/DateUTC");
+                let mut f = make_finding(
+                    findings.len(),
+                    "EBML Info",
+                    "DateTime",
+                    &val,
+                    "WebM/MKV Info/DateUTC",
+                );
                 f.removable = true;
                 findings.push(f);
             }
@@ -347,7 +391,9 @@ fn inspect_attachments(
         if att.id == ID_ATTACHED_FILE {
             for fchild in parse_children(bytes, att.data_start, att.data_end)? {
                 if fchild.id == ID_FILE_NAME {
-                    names.push(decode_utf8(bytes.get(fchild.data_start..fchild.data_end).unwrap_or(&[])));
+                    names.push(decode_utf8(
+                        bytes.get(fchild.data_start..fchild.data_end).unwrap_or(&[]),
+                    ));
                 }
             }
         }
@@ -654,7 +700,9 @@ mod tests {
         // Use 4-byte fixed VINT width for Segment size like real muxers
         let mut seg = Vec::new();
         seg.extend_from_slice(&ID_SEGMENT.to_be_bytes());
-        seg.extend_from_slice(&encode_vint_fixed_width(seg_body.len() as u64, 4).unwrap_or_default());
+        seg.extend_from_slice(
+            &encode_vint_fixed_width(seg_body.len() as u64, 4).unwrap_or_default(),
+        );
         seg.extend_from_slice(&seg_body);
 
         [ebml, seg].concat()
@@ -663,14 +711,19 @@ mod tests {
     #[test]
     fn webm_clean_voids_metadata_without_shifting_cluster_and_edit_round_trips() {
         let webm = minimal_webm_with_metadata();
-        let orig_cluster_pos = webm.windows(24).position(|w| w == b"WEBM_CLUSTER_BYTES_12345");
+        let orig_cluster_pos = webm
+            .windows(24)
+            .position(|w| w == b"WEBM_CLUSTER_BYTES_12345");
         assert!(orig_cluster_pos.is_some());
 
         let ins = inspect(&webm);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
             assert!(r.findings.iter().any(|f| f.value == "Secret WebM Title"));
-            assert!(r.findings.iter().any(|f| f.value == "TEST_AUTHOR" && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.value == "TEST_AUTHOR" && f.risk == Risk::High));
         }
 
         let cleaned = clean(&webm);
@@ -678,7 +731,9 @@ mod tests {
         if let Ok(c) = cleaned {
             assert_eq!(c.bytes.len(), webm.len());
             assert_eq!(
-                c.bytes.windows(24).position(|w| w == b"WEBM_CLUSTER_BYTES_12345"),
+                c.bytes
+                    .windows(24)
+                    .position(|w| w == b"WEBM_CLUSTER_BYTES_12345"),
                 orig_cluster_pos
             );
             assert!(!c.bytes.windows(11).any(|w| w == b"TEST_AUTHOR"));

@@ -118,15 +118,17 @@ pub fn clean(bytes: &[u8]) -> Result<DocxClean, String> {
                 strip_thumbnail_content_types(&entry.data, &removed_thumbs)?
             } else if lower.starts_with("word/media/") {
                 if entry.data.starts_with(JPEG_MAGIC) {
-                    let cleaned = jpeg::clean(&entry.data)
-                        .map_err(|e| format!("Failed cleaning embedded JPEG '{}': {e}", entry.name))?;
+                    let cleaned = jpeg::clean(&entry.data).map_err(|e| {
+                        format!("Failed cleaning embedded JPEG '{}': {e}", entry.name)
+                    })?;
                     for w in cleaned.warnings {
                         warnings.push(format!("{}: {w}", entry.name));
                     }
                     cleaned.bytes
                 } else if entry.data.starts_with(PNG_MAGIC) {
-                    let cleaned = png::clean(&entry.data)
-                        .map_err(|e| format!("Failed cleaning embedded PNG '{}': {e}", entry.name))?;
+                    let cleaned = png::clean(&entry.data).map_err(|e| {
+                        format!("Failed cleaning embedded PNG '{}': {e}", entry.name)
+                    })?;
                     for w in cleaned.warnings {
                         warnings.push(format!("{}: {w}", entry.name));
                     }
@@ -366,15 +368,17 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<DocxClean, String
                 ct
             } else if patch.strip_other_tags && lower.starts_with("word/media/") {
                 if entry.data.starts_with(JPEG_MAGIC) {
-                    let cleaned = jpeg::clean(&entry.data)
-                        .map_err(|e| format!("Failed cleaning embedded JPEG '{}': {e}", entry.name))?;
+                    let cleaned = jpeg::clean(&entry.data).map_err(|e| {
+                        format!("Failed cleaning embedded JPEG '{}': {e}", entry.name)
+                    })?;
                     for w in cleaned.warnings {
                         warnings.push(format!("{}: {w}", entry.name));
                     }
                     cleaned.bytes
                 } else if entry.data.starts_with(PNG_MAGIC) {
-                    let cleaned = png::clean(&entry.data)
-                        .map_err(|e| format!("Failed cleaning embedded PNG '{}': {e}", entry.name))?;
+                    let cleaned = png::clean(&entry.data).map_err(|e| {
+                        format!("Failed cleaning embedded PNG '{}': {e}", entry.name)
+                    })?;
                     for w in cleaned.warnings {
                         warnings.push(format!("{}: {w}", entry.name));
                     }
@@ -574,7 +578,10 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
 
 fn ensure_root_rel(rels_xml: &[u8], id: &str, rel_type: &str, target: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(rels_xml);
-    if text.to_ascii_lowercase().contains(&target.to_ascii_lowercase()) {
+    if text
+        .to_ascii_lowercase()
+        .contains(&target.to_ascii_lowercase())
+    {
         return rels_xml.to_vec();
     }
     let tag = format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{target}\"/>");
@@ -654,7 +661,9 @@ fn read_validated_entries(bytes: &[u8]) -> Result<Vec<SafeEntry>, String> {
 
         let lower = name.to_ascii_lowercase();
         if !seen_names.insert(lower.clone()) {
-            return Err(format!("DOCX archive contains a duplicate entry name '{name}'."));
+            return Err(format!(
+                "DOCX archive contains a duplicate entry name '{name}'."
+            ));
         }
         if lower == "[content_types].xml" {
             has_content_types = true;
@@ -747,14 +756,17 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("DOCX archive contains an entry with an empty path.".into());
     }
-    if name.starts_with('/') || name.starts_with('\\') || name.contains('\\') || name.contains('\0') {
+    if name.starts_with('/') || name.starts_with('\\') || name.contains('\\') || name.contains('\0')
+    {
         return Err(format!("Unsafe path '{name}' in DOCX archive."));
     }
     if name.split('/').any(|seg| seg == "..") {
         return Err(format!("Path traversal '..' found in DOCX entry '{name}'."));
     }
     if name.as_bytes().get(1) == Some(&b':') {
-        return Err(format!("Unsafe drive-prefixed path '{name}' in DOCX archive."));
+        return Err(format!(
+            "Unsafe drive-prefixed path '{name}' in DOCX archive."
+        ));
     }
     Ok(())
 }
@@ -813,7 +825,11 @@ struct WordXmlScan {
     plain_text: String,
 }
 
-fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> Result<DocxInspect, String> {
+fn analyze_entries(
+    raw_bytes: &[u8],
+    entries: &[SafeEntry],
+    for_clean: bool,
+) -> Result<DocxInspect, String> {
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
     let mut details = base_details(raw_bytes);
@@ -865,7 +881,11 @@ fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> 
         if details.structure.len() < MAX_STRUCTURE_NODES {
             let (action, note) = classify_docx_entry_action(entry);
             details.structure.push(StructureNode {
-                kind: if entry.is_dir { "Folder".into() } else { "ZIP Entry".into() },
+                kind: if entry.is_dir {
+                    "Folder".into()
+                } else {
+                    "ZIP Entry".into()
+                },
                 name: entry.name.clone(),
                 offset: None,
                 size: entry.data.len() as u64,
@@ -883,9 +903,19 @@ fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> 
         let lower = entry.name.to_ascii_lowercase();
 
         if lower == "docprops/core.xml" {
-            parse_simple_props(&entry.data, "DOCX core", "DOCX docProps/core.xml", &mut findings)?;
+            parse_simple_props(
+                &entry.data,
+                "DOCX core",
+                "DOCX docProps/core.xml",
+                &mut findings,
+            )?;
         } else if lower == "docprops/app.xml" {
-            parse_simple_props(&entry.data, "DOCX app", "DOCX docProps/app.xml", &mut findings)?;
+            parse_simple_props(
+                &entry.data,
+                "DOCX app",
+                "DOCX docProps/app.xml",
+                &mut findings,
+            )?;
         } else if lower == "docprops/custom.xml" {
             parse_custom_props(&entry.data, &mut findings)?;
         } else if is_thumbnail_entry(&entry.name) {
@@ -1072,19 +1102,46 @@ fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> 
 
     // Build X-Ray FileDetails
     let ratio = if total_compressed > 0 {
-        format!("{:.1}x", total_uncompressed as f64 / total_compressed as f64)
+        format!(
+            "{:.1}x",
+            total_uncompressed as f64 / total_compressed as f64
+        )
     } else {
         "n/a".into()
     };
     details.summary = vec![
-        DetailItem { label: "ZIP entries".into(), value: entries.len().to_string() },
-        DetailItem { label: "Uncompressed size".into(), value: format!("{total_uncompressed} bytes") },
-        DetailItem { label: "Compression ratio".into(), value: ratio },
-        DetailItem { label: "Paragraphs".into(), value: total_paragraphs.to_string() },
-        DetailItem { label: "Tables".into(), value: total_tables.to_string() },
-        DetailItem { label: "Embedded media".into(), value: media_items.len().to_string() },
-        DetailItem { label: "External links".into(), value: external_targets.len().to_string() },
-        DetailItem { label: "Custom XML parts".into(), value: custom_xml_count.to_string() },
+        DetailItem {
+            label: "ZIP entries".into(),
+            value: entries.len().to_string(),
+        },
+        DetailItem {
+            label: "Uncompressed size".into(),
+            value: format!("{total_uncompressed} bytes"),
+        },
+        DetailItem {
+            label: "Compression ratio".into(),
+            value: ratio,
+        },
+        DetailItem {
+            label: "Paragraphs".into(),
+            value: total_paragraphs.to_string(),
+        },
+        DetailItem {
+            label: "Tables".into(),
+            value: total_tables.to_string(),
+        },
+        DetailItem {
+            label: "Embedded media".into(),
+            value: media_items.len().to_string(),
+        },
+        DetailItem {
+            label: "External links".into(),
+            value: external_targets.len().to_string(),
+        },
+        DetailItem {
+            label: "Custom XML parts".into(),
+            value: custom_xml_count.to_string(),
+        },
     ];
 
     if !media_items.is_empty() {
@@ -1098,7 +1155,10 @@ fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> 
             title: format!("External Relationships ({})", external_targets.len()),
             items: external_targets
                 .iter()
-                .map(|(r, t)| DetailItem { label: r.clone(), value: t.clone() })
+                .map(|(r, t)| DetailItem {
+                    label: r.clone(),
+                    value: t.clone(),
+                })
                 .collect(),
         });
     }
@@ -1122,7 +1182,10 @@ fn analyze_entries(raw_bytes: &[u8], entries: &[SafeEntry], for_clean: bool) -> 
 
 fn classify_docx_entry_action(entry: &SafeEntry) -> (StructureAction, &'static str) {
     let lower = entry.name.to_ascii_lowercase();
-    if matches!(lower.as_str(), "docprops/core.xml" | "docprops/app.xml" | "docprops/custom.xml") {
+    if matches!(
+        lower.as_str(),
+        "docprops/core.xml" | "docprops/app.xml" | "docprops/custom.xml"
+    ) {
         (StructureAction::Emptied, "Properties emptied")
     } else if is_thumbnail_entry(&entry.name) {
         (StructureAction::Removed, "Thumbnail removed")
@@ -1185,7 +1248,8 @@ fn inspect_media_entry(
                 category: "Embedded media",
                 risk: Risk::Medium,
                 removable: false,
-                explanation: "Embedded media file is not JPEG or PNG, so MetScar left it unchanged.",
+                explanation:
+                    "Embedded media file is not JPEG or PNG, so MetScar left it unchanged.",
             },
         ));
     }
@@ -1236,7 +1300,9 @@ fn parse_simple_props(
                 let end_tag: &str = qname.as_ref();
                 let popped = stack.pop();
                 if popped.as_deref() != Some(end_tag) {
-                    return Err(format!("Malformed XML in {location}: mismatched </{end_tag}>."));
+                    return Err(format!(
+                        "Malformed XML in {location}: mismatched </{end_tag}>."
+                    ));
                 }
                 let trimmed = text_acc.trim();
                 if !trimmed.is_empty() {
@@ -1285,7 +1351,9 @@ fn parse_custom_props(xml: &[u8], findings: &mut Vec<Finding>) -> Result<(), Str
                 if local_name(&tag) == "property" {
                     let mut name_val = String::from("(unnamed custom property)");
                     for attr_res in e.attributes() {
-                        let attr = attr_res.map_err(|err| format!("Malformed XML attribute in {location}: {err}"))?;
+                        let attr = attr_res.map_err(|err| {
+                            format!("Malformed XML attribute in {location}: {err}")
+                        })?;
                         if attr.key.as_ref() == "name" {
                             name_val = attr.value.as_ref().to_owned();
                         }
@@ -1299,12 +1367,20 @@ fn parse_custom_props(xml: &[u8], findings: &mut Vec<Finding>) -> Result<(), Str
                 if local_name(qname.as_ref()) == "property" {
                     let mut name_val = String::from("(unnamed custom property)");
                     for attr_res in e.attributes() {
-                        let attr = attr_res.map_err(|err| format!("Malformed XML attribute in {location}: {err}"))?;
+                        let attr = attr_res.map_err(|err| {
+                            format!("Malformed XML attribute in {location}: {err}")
+                        })?;
                         if attr.key.as_ref() == "name" {
                             name_val = attr.value.as_ref().to_owned();
                         }
                     }
-                    let mut f = make_finding(findings.len(), "DOCX custom", &name_val, "(empty)", location);
+                    let mut f = make_finding(
+                        findings.len(),
+                        "DOCX custom",
+                        &name_val,
+                        "(empty)",
+                        location,
+                    );
                     if f.risk == Risk::Low {
                         f.risk = Risk::Medium;
                     }
@@ -1325,7 +1401,13 @@ fn parse_custom_props(xml: &[u8], findings: &mut Vec<Finding>) -> Result<(), Str
                     if let Some(prop_name) = current_prop.take() {
                         let val = text_acc.trim();
                         let display = if val.is_empty() { "(empty)" } else { val };
-                        let mut f = make_finding(findings.len(), "DOCX custom", &prop_name, display, location);
+                        let mut f = make_finding(
+                            findings.len(),
+                            "DOCX custom",
+                            &prop_name,
+                            display,
+                            location,
+                        );
                         if f.risk == Risk::Low {
                             f.risk = Risk::Medium;
                         }
@@ -1349,7 +1431,11 @@ fn parse_custom_props(xml: &[u8], findings: &mut Vec<Finding>) -> Result<(), Str
     Ok(())
 }
 
-fn inspect_comments_xml(xml: &[u8], entry_name: &str, findings: &mut Vec<Finding>) -> Result<(), String> {
+fn inspect_comments_xml(
+    xml: &[u8],
+    entry_name: &str,
+    findings: &mut Vec<Finding>,
+) -> Result<(), String> {
     let mut reader = Reader::from_reader(xml);
     let mut buf = Vec::new();
     let mut count: usize = 0;
@@ -1362,7 +1448,8 @@ fn inspect_comments_xml(xml: &[u8], entry_name: &str, findings: &mut Vec<Finding
                 if local_name(qname.as_ref()) == "comment" {
                     count += 1;
                     for attr_res in e.attributes() {
-                        let attr = attr_res.map_err(|err| format!("Malformed XML in {entry_name}: {err}"))?;
+                        let attr = attr_res
+                            .map_err(|err| format!("Malformed XML in {entry_name}: {err}"))?;
                         if local_name(attr.key.as_ref()) == "author" {
                             let a = attr.value.as_ref().trim();
                             if !a.is_empty() {
@@ -1418,7 +1505,8 @@ fn inspect_people_xml(xml: &[u8], findings: &mut Vec<Finding>) -> Result<(), Str
                 let qname = e.name();
                 if local_name(qname.as_ref()) == "person" {
                     for attr_res in e.attributes() {
-                        let attr = attr_res.map_err(|err| format!("Malformed XML in word/people.xml: {err}"))?;
+                        let attr = attr_res
+                            .map_err(|err| format!("Malformed XML in word/people.xml: {err}"))?;
                         if local_name(attr.key.as_ref()) == "author" {
                             let a = attr.value.as_ref().trim();
                             if !a.is_empty() {
@@ -1627,7 +1715,8 @@ fn collect_external_rels(
                 let mut is_external = false;
                 let mut target = String::new();
                 for attr_res in e.attributes() {
-                    let attr = attr_res.map_err(|err| format!("Malformed XML in {rels_name}: {err}"))?;
+                    let attr =
+                        attr_res.map_err(|err| format!("Malformed XML in {rels_name}: {err}"))?;
                     match attr.key.as_ref() {
                         "TargetMode" if attr.value.as_ref().eq_ignore_ascii_case("External") => {
                             is_external = true;
@@ -1652,7 +1741,10 @@ fn collect_external_rels(
 }
 
 fn strip_thumbnail_rels(xml: &[u8], removed_thumbs: &[String]) -> Result<Vec<u8>, String> {
-    let thumb_lowers: Vec<String> = removed_thumbs.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let thumb_lowers: Vec<String> = removed_thumbs
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
     filter_xml_elements(xml, "_rels/.rels", |tag, attrs| {
         if local_name(tag) != "Relationship" {
             return true;
@@ -1672,7 +1764,10 @@ fn strip_thumbnail_rels(xml: &[u8], removed_thumbs: &[String]) -> Result<Vec<u8>
 }
 
 fn strip_thumbnail_content_types(xml: &[u8], removed_thumbs: &[String]) -> Result<Vec<u8>, String> {
-    let thumb_lowers: Vec<String> = removed_thumbs.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let thumb_lowers: Vec<String> = removed_thumbs
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
     filter_xml_elements(xml, "[Content_Types].xml", |tag, attrs| {
         if local_name(tag) != "Override" {
             return true;
@@ -1759,7 +1854,8 @@ fn collect_attrs(
 ) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     for attr_res in e.attributes() {
-        let attr = attr_res.map_err(|err| format!("Malformed XML attribute in {location}: {err}"))?;
+        let attr =
+            attr_res.map_err(|err| format!("Malformed XML attribute in {location}: {err}"))?;
         out.push((attr.key.as_ref().to_owned(), attr.value.as_ref().to_owned()));
     }
     Ok(out)
@@ -1777,7 +1873,10 @@ fn push_xml_entity(out: &mut String, entity: &str) {
         "quot" => out.push('"'),
         "apos" => out.push('\''),
         _ => {
-            let decoded = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+            let decoded = if let Some(hex) = entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+            {
                 u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
             } else if let Some(dec) = entity.strip_prefix('#') {
                 dec.parse::<u32>().ok().and_then(char::from_u32)
@@ -1852,11 +1951,26 @@ mod tests {
         let before = inspect(&docx);
         assert!(before.is_ok());
         if let Ok(ins) = before {
-            assert!(ins.findings.iter().any(|f| f.field == "dc:creator" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
-            assert!(ins.findings.iter().any(|f| f.field == "Company" && f.value == "Secret Corp" && f.risk == Risk::High));
-            assert!(ins.findings.iter().any(|f| f.field == "ProjectCode" && f.value == "ALPHA-9"));
-            assert!(ins.findings.iter().any(|f| f.field == "Document Thumbnail" && f.risk == Risk::High));
-            assert!(ins.details.text_preview.as_deref().is_some_and(|t| t.contains("Hello")));
+            assert!(ins.findings.iter().any(|f| f.field == "dc:creator"
+                && f.value == "TEST_AUTHOR"
+                && f.risk == Risk::High));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Company" && f.value == "Secret Corp" && f.risk == Risk::High));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "ProjectCode" && f.value == "ALPHA-9"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Document Thumbnail" && f.risk == Risk::High));
+            assert!(ins
+                .details
+                .text_preview
+                .as_deref()
+                .is_some_and(|t| t.contains("Hello")));
             assert_eq!(ins.details.structure.len(), 7);
         }
 
@@ -1866,7 +1980,11 @@ mod tests {
             let after = inspect(&c.bytes);
             assert!(after.is_ok());
             if let Ok(a) = after {
-                assert!(a.findings.is_empty(), "expected 0 findings after clean, got {:?}", a.findings);
+                assert!(
+                    a.findings.is_empty(),
+                    "expected 0 findings after clean, got {:?}",
+                    a.findings
+                );
             }
             let mut z = ZipArchive::new(Cursor::new(&c.bytes)).ok();
             assert!(z.is_some());
@@ -1892,7 +2010,8 @@ mod tests {
     #[test]
     fn reports_comments_tracked_changes_rsid_hidden_text_field_codes_and_macros() {
         let content_types = br#"<Types/>"#;
-        let doc = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        let doc =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
           <w:body>
             <w:p w:rsidR="00AA11BB">
               <w:ins w:author="TEST_AUTHOR"><w:r><w:t>Added</w:t></w:r></w:ins>
@@ -1901,7 +2020,8 @@ mod tests {
             </w:p>
           </w:body>
         </w:document>"#;
-        let comments = br#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        let comments =
+            br#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
           <w:comment w:id="0" w:author="REVIEWER_A"/>
         </w:comments>"#;
         let doc_rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -1920,14 +2040,40 @@ mod tests {
         let ins = inspect(&docx);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field == "Document Comments" && !f.removable && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.field == "Tracked Changes" && !f.removable && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.field == "Hidden Text Runs (<w:vanish/>)" && f.value.contains("SECRET_HIDDEN_TEXT")));
-            assert!(r.findings.iter().any(|f| f.field == "Word Field Codes (<w:instrText>)" && f.value.contains("INCLUDEPICTURE")));
-            assert!(r.findings.iter().any(|f| f.field == "Embedded OLE Objects / Macros" && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.field == "Revision Session IDs (rsid)" && !f.removable));
-            assert!(r.findings.iter().any(|f| f.field == "External Link / Resource" && !f.removable));
-            assert!(r.findings.iter().any(|f| f.field == "Custom XML Data" && !f.removable));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Document Comments" && !f.removable && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Tracked Changes" && !f.removable && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Hidden Text Runs (<w:vanish/>)"
+                    && f.value.contains("SECRET_HIDDEN_TEXT")));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Word Field Codes (<w:instrText>)"
+                    && f.value.contains("INCLUDEPICTURE")));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Embedded OLE Objects / Macros" && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Revision Session IDs (rsid)" && !f.removable));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "External Link / Resource" && !f.removable));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Custom XML Data" && !f.removable));
         }
     }
 
@@ -1951,7 +2097,11 @@ mod tests {
             ("[Content_Types].xml", b"<Types/>"),
             ("word/document.xml", b"<w:document/>"),
         ]);
-        if let Some(count_byte) = fake_dup.len().checked_sub(12).and_then(|i| fake_dup.get_mut(i)) {
+        if let Some(count_byte) = fake_dup
+            .len()
+            .checked_sub(12)
+            .and_then(|i| fake_dup.get_mut(i))
+        {
             *count_byte = count_byte.saturating_add(1);
         }
         assert!(inspect(&fake_dup).is_err());
@@ -1989,17 +2139,37 @@ mod tests {
             ..MetadataEditPatch::default()
         };
         patch.fields.insert("title".into(), "Q4 & Final".into());
-        patch.fields.insert("author".into(), "Editorial Desk".into());
+        patch
+            .fields
+            .insert("author".into(), "Editorial Desk".into());
         patch.fields.insert("company".into(), "Field Studio".into());
-        patch.custom_fields.insert("Release".into(), "2026-R4".into());
+        patch
+            .custom_fields
+            .insert("Release".into(), "2026-R4".into());
 
         let out = crate::edit(&docx, "brief.docx", &patch);
         assert_eq!(out.report.status, Some(crate::Status::Pass));
         assert!(out.output.is_some());
-        assert!(out.report.after.iter().any(|f| f.field == "dc:title" && f.value == "Q4 & Final"));
-        assert!(out.report.after.iter().any(|f| f.field == "dc:creator" && f.value == "Editorial Desk"));
-        assert!(out.report.after.iter().any(|f| f.field == "Company" && f.value == "Field Studio"));
-        assert!(out.report.after.iter().any(|f| f.field == "Release" && f.value == "2026-R4"));
+        assert!(out
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "dc:title" && f.value == "Q4 & Final"));
+        assert!(out
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "dc:creator" && f.value == "Editorial Desk"));
+        assert!(out
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Company" && f.value == "Field Studio"));
+        assert!(out
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Release" && f.value == "2026-R4"));
         assert!(!out.report.after.iter().any(|f| f.value == "OLD_CREATOR"));
     }
 }

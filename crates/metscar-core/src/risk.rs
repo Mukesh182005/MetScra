@@ -266,7 +266,8 @@ pub fn assess_tag(source: &str, field: &str) -> Assessment {
             category: "Technical",
             risk: Risk::Low,
             removable: true,
-            explanation: "Technical camera exposure setting stored inside a removable metadata block.",
+            explanation:
+                "Technical camera exposure setting stored inside a removable metadata block.",
         };
     }
 
@@ -287,7 +288,8 @@ pub fn assess_tag(source: &str, field: &str) -> Assessment {
             category: "Device",
             risk: Risk::Medium,
             removable: true,
-            explanation: "Shows the brand or model of camera, phone or lens used to capture the image.",
+            explanation:
+                "Shows the brand or model of camera, phone or lens used to capture the image.",
         };
     }
 
@@ -327,7 +329,8 @@ pub fn assess_tag(source: &str, field: &str) -> Assessment {
             category: "Software",
             risk: Risk::Medium,
             removable: true,
-            explanation: "Shows which software, operating system or editing steps produced the file.",
+            explanation:
+                "Shows which software, operating system or editing steps produced the file.",
         };
     }
 
@@ -374,7 +377,8 @@ pub fn assess_tag(source: &str, field: &str) -> Assessment {
         category: "Technical",
         risk: Risk::Low,
         removable: true,
-        explanation: "Technical camera or format attribute stored inside a removable metadata block.",
+        explanation:
+            "Technical camera or format attribute stored inside a removable metadata block.",
     }
 }
 

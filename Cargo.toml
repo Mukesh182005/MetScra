@@ -23,5 +23,6 @@ indexing_slicing = "deny"
 
 [profile.release]
 opt-level = "s"
-lto = true
+lto = "fat"
 codegen-units = 1
+strip = "debuginfo"

@@ -159,7 +159,10 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
         Err(e) => {
             report.errors.push(e.to_string());
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.file_type = detection.file_type;
@@ -192,7 +195,10 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
             report.errors.push(not_supported_yet(other));
             let status = verify::decide_status(false, &report.errors, &[], false);
             report.status = Some(status);
-            CleanOutcome { report, output: None }
+            CleanOutcome {
+                report,
+                output: None,
+            }
         }
     }
 }
@@ -213,7 +219,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     let before_orientation = before_scan.orientation;
@@ -225,7 +234,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(cleaned.warnings);
@@ -234,9 +246,14 @@ where
     let mut after_scan = match inspect_fn(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -308,7 +325,10 @@ fn clean_docx(bytes: &[u8], mut report: Report) -> CleanOutcome {
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.before = before_scan.findings;
@@ -319,7 +339,10 @@ fn clean_docx(bytes: &[u8], mut report: Report) -> CleanOutcome {
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(cleaned.warnings);
@@ -328,9 +351,14 @@ fn clean_docx(bytes: &[u8], mut report: Report) -> CleanOutcome {
     let after_scan = match formats::docx::inspect(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -364,7 +392,10 @@ fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> Clean
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.before = before_scan.findings;
@@ -375,7 +406,10 @@ fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> Clean
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(cleaned.warnings);
@@ -384,9 +418,14 @@ fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> Clean
     let mut after_scan = match formats::text::inspect(&cleaned.bytes, options.remove_joiners) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -409,7 +448,10 @@ fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> Clean
             if *cnt > 0 {
                 *cnt -= 1;
                 f.removable = false;
-                f.explanation = format!("{} Kept because you did not select it for removal.", f.explanation);
+                f.explanation = format!(
+                    "{} Kept because you did not select it for removal.",
+                    f.explanation
+                );
             }
         }
     }
@@ -440,7 +482,10 @@ fn clean_pdf(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanO
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.before = before_scan.findings;
@@ -456,7 +501,10 @@ fn clean_pdf(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanO
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(cleaned.warnings);
@@ -465,9 +513,14 @@ fn clean_pdf(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanO
     let mut after_scan = match formats::pdf::inspect(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -550,8 +603,20 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
         ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
             edit_audio(bytes, ft, report, patch)
         }
-        FileType::Mp4 => edit_video(bytes, report, patch, formats::mp4::inspect, formats::mp4::edit),
-        FileType::Webm => edit_video(bytes, report, patch, formats::ebml::inspect, formats::ebml::edit),
+        FileType::Mp4 => edit_video(
+            bytes,
+            report,
+            patch,
+            formats::mp4::inspect,
+            formats::mp4::edit,
+        ),
+        FileType::Webm => edit_video(
+            bytes,
+            report,
+            patch,
+            formats::ebml::inspect,
+            formats::ebml::edit,
+        ),
         other => {
             report.errors.push(format!(
                 "Metadata editing for {} files is not supported yet.",
@@ -805,7 +870,9 @@ fn clean_audio(bytes: &[u8], file_type: FileType, mut report: Report) -> CleanOu
     let after_scan = match formats::audio::inspect(&cleaned.bytes, file_type) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
             return CleanOutcome {
                 report,
@@ -919,7 +986,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.before = before_scan.findings;
@@ -930,7 +1000,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(cleaned.warnings);
@@ -938,9 +1011,14 @@ where
     let after_scan = match inspect_fn(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
-            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report
+                .errors
+                .push(format!("Verification re-scan failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -984,7 +1062,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.before = before_scan.findings;
@@ -995,7 +1076,10 @@ where
         Err(e) => {
             report.errors.push(e);
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
     report.warnings.extend(edited.warnings);
@@ -1007,7 +1091,10 @@ where
                 .errors
                 .push(format!("Verification re-scan after edit failed: {e}"));
             report.status = Some(Status::Error);
-            return CleanOutcome { report, output: None };
+            return CleanOutcome {
+                report,
+                output: None,
+            };
         }
     };
 
@@ -1087,7 +1174,11 @@ mod tests {
         assert!(out.output.is_none());
 
         // Truncated JPEG header -> ERROR and no output bytes.
-        let bad_jpg = clean(&[0xFF, 0xD8, 0xFF, 0xE0], "bad.jpg", &CleanOptions::default());
+        let bad_jpg = clean(
+            &[0xFF, 0xD8, 0xFF, 0xE0],
+            "bad.jpg",
+            &CleanOptions::default(),
+        );
         assert_eq!(bad_jpg.report.status, Some(Status::Error));
         assert!(bad_jpg.output.is_none());
     }
@@ -1101,13 +1192,28 @@ mod tests {
 
     #[test]
     fn clean_names() {
-        assert_eq!(clean_file_name("photo.JPG", FileType::Jpeg), "photo.clean.jpg");
-        assert_eq!(clean_file_name("my report.v2.pdf", FileType::Pdf), "my report.v2.clean.pdf");
+        assert_eq!(
+            clean_file_name("photo.JPG", FileType::Jpeg),
+            "photo.clean.jpg"
+        );
+        assert_eq!(
+            clean_file_name("my report.v2.pdf", FileType::Pdf),
+            "my report.v2.clean.pdf"
+        );
         assert_eq!(clean_file_name("noext", FileType::Text), "noext.clean.txt");
-        assert_eq!(clean_file_name(r"C:\x\.bashrc", FileType::Text), ".bashrc.clean.txt");
+        assert_eq!(
+            clean_file_name(r"C:\x\.bashrc", FileType::Text),
+            ".bashrc.clean.txt"
+        );
         assert_eq!(clean_file_name("", FileType::Png), "file.clean.png");
-        assert_eq!(edited_file_name("photo.JPG", FileType::Jpeg), "photo.edited.jpg");
-        assert_eq!(sanitized_file_name("report.pdf", FileType::Pdf), "report.sanitized.pdf");
+        assert_eq!(
+            edited_file_name("photo.JPG", FileType::Jpeg),
+            "photo.edited.jpg"
+        );
+        assert_eq!(
+            sanitized_file_name("report.pdf", FileType::Pdf),
+            "report.sanitized.pdf"
+        );
         assert_eq!(
             output_file_name("report.pdf", FileType::Pdf, CleanMode::PdfSanitize),
             "report.sanitized.pdf"

@@ -30,17 +30,25 @@ pub fn parse_app13(payload: &[u8], location: &str, start_id: usize) -> Vec<Findi
         if !matches!(sig, b"8BIM" | b"PHUT" | b"DCSR" | b"AgHg") {
             break;
         }
-        let Some(res_id) = read_u16_be(rest, 4) else { break };
+        let Some(res_id) = read_u16_be(rest, 4) else {
+            break;
+        };
         let Some(&name_len) = rest.get(6) else { break };
         // Pascal string (1 + name_len bytes), padded to an even byte count.
         let name_block = 1 + usize::from(name_len);
         let padded_name = name_block + (name_block % 2);
         let size_offset = 6 + padded_name;
-        let Some(data_len_u32) = read_u32_be(rest, size_offset) else { break };
+        let Some(data_len_u32) = read_u32_be(rest, size_offset) else {
+            break;
+        };
         let data_len = data_len_u32 as usize;
         let data_start = size_offset + 4;
-        let Some(data_end) = data_start.checked_add(data_len) else { break };
-        let Some(block_data) = rest.get(data_start..data_end) else { break };
+        let Some(data_end) = data_start.checked_add(data_len) else {
+            break;
+        };
+        let Some(block_data) = rest.get(data_start..data_end) else {
+            break;
+        };
 
         match res_id {
             0x0404 => parse_iptc_iim(block_data, location, start_id, &mut findings),
@@ -67,7 +75,9 @@ pub fn parse_app13(payload: &[u8], location: &str, start_id: usize) -> Vec<Findi
         }
 
         let padded_data = data_len + (data_len % 2);
-        let Some(next_start) = data_start.checked_add(padded_data) else { break };
+        let Some(next_start) = data_start.checked_add(padded_data) else {
+            break;
+        };
         rest = rest.get(next_start..).unwrap_or(&[]);
     }
 
@@ -95,9 +105,15 @@ fn parse_iptc_iim(data: &[u8], location: &str, start_id: usize, findings: &mut V
         if marker != 0x1C {
             break;
         }
-        let Some(&record) = data.get(pos + 1) else { break };
-        let Some(&dataset) = data.get(pos + 2) else { break };
-        let Some(raw_len) = read_u16_be(data, pos + 3) else { break };
+        let Some(&record) = data.get(pos + 1) else {
+            break;
+        };
+        let Some(&dataset) = data.get(pos + 2) else {
+            break;
+        };
+        let Some(raw_len) = read_u16_be(data, pos + 3) else {
+            break;
+        };
 
         let (val_start, val_len) = if raw_len & 0x8000 == 0 {
             (pos + 5, usize::from(raw_len))
@@ -107,7 +123,9 @@ fn parse_iptc_iim(data: &[u8], location: &str, start_id: usize, findings: &mut V
             if len_bytes == 0 || len_bytes > 4 {
                 break;
             }
-            let Some(slice) = data.get(pos + 5..pos + 5 + len_bytes) else { break };
+            let Some(slice) = data.get(pos + 5..pos + 5 + len_bytes) else {
+                break;
+            };
             let mut n = 0_usize;
             for &b in slice {
                 n = (n << 8) | usize::from(b);
@@ -115,8 +133,12 @@ fn parse_iptc_iim(data: &[u8], location: &str, start_id: usize, findings: &mut V
             (pos + 5 + len_bytes, n)
         };
 
-        let Some(val_end) = val_start.checked_add(val_len) else { break };
-        let Some(val_bytes) = data.get(val_start..val_end) else { break };
+        let Some(val_end) = val_start.checked_add(val_len) else {
+            break;
+        };
+        let Some(val_bytes) = data.get(val_start..val_end) else {
+            break;
+        };
         pos = val_end;
 
         // Record 1 dataset 90 is just the character-set indicator (e.g. ESC % G for UTF-8).
@@ -207,7 +229,11 @@ mod tests {
         }
 
         let findings = parse_app13(&app13, "JPEG APP13 (IPTC)", 0);
-        assert!(findings.iter().any(|f| f.field == "By-line" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
-        assert!(findings.iter().any(|f| f.field == "City" && f.value == "Bengaluru" && f.risk == Risk::High));
+        assert!(findings
+            .iter()
+            .any(|f| f.field == "By-line" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
+        assert!(findings
+            .iter()
+            .any(|f| f.field == "City" && f.value == "Bengaluru" && f.risk == Risk::High));
     }
 }

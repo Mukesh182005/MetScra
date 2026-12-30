@@ -12,7 +12,11 @@ pub struct ExifScan {
 
 /// Parse a raw TIFF/EXIF slice (without the 6-byte `Exif\0\0` JPEG APP1 prefix).
 /// Any malformed TIFF structure returns `Err`, so corrupt EXIF never passes silently.
-pub fn parse_tiff_exif(tiff: &[u8], location_prefix: &str, start_id: usize) -> Result<ExifScan, String> {
+pub fn parse_tiff_exif(
+    tiff: &[u8],
+    location_prefix: &str,
+    start_id: usize,
+) -> Result<ExifScan, String> {
     if tiff.is_empty() {
         return Err("Empty EXIF metadata block.".into());
     }
@@ -62,7 +66,13 @@ pub fn parse_tiff_exif(tiff: &[u8], location_prefix: &str, start_id: usize) -> R
 
         let tag_name = field.tag.to_string();
         let value_str = format_field_value(field, &parsed);
-        let mut finding = make_finding(start_id + scan.findings.len(), source, &tag_name, &value_str, &location);
+        let mut finding = make_finding(
+            start_id + scan.findings.len(),
+            source,
+            &tag_name,
+            &value_str,
+            &location,
+        );
 
         // An Orientation tag on an IFD1 thumbnail is removable along with the thumbnail.
         if field.ifd_num != exif::In::PRIMARY && field.tag == exif::Tag::Orientation {
@@ -110,7 +120,12 @@ fn format_field_value(field: &exif::Field, exif: &exif::Exif) -> String {
         exif::Value::Ascii(items) => {
             let parts: Vec<String> = items
                 .iter()
-                .map(|bytes| String::from_utf8_lossy(bytes).trim_matches('\0').trim().to_owned())
+                .map(|bytes| {
+                    String::from_utf8_lossy(bytes)
+                        .trim_matches('\0')
+                        .trim()
+                        .to_owned()
+                })
                 .filter(|s| !s.is_empty())
                 .collect();
             if parts.is_empty() {
@@ -156,11 +171,11 @@ pub fn build_minimal_orientation_tiff(orientation: u16) -> Option<[u8; 26]> {
     Some([
         b'M', b'M', 0x00, 0x2A, // Big-endian TIFF magic
         0x00, 0x00, 0x00, 0x08, // IFD0 offset = 8
-        0x00, 0x01,             // 1 entry in IFD0
-        0x01, 0x12,             // Tag 0x0112 (Orientation)
-        0x00, 0x03,             // Type 3 (SHORT)
+        0x00, 0x01, // 1 entry in IFD0
+        0x01, 0x12, // Tag 0x0112 (Orientation)
+        0x00, 0x03, // Type 3 (SHORT)
         0x00, 0x00, 0x00, 0x01, // Count = 1
-        hi, lo, 0x00, 0x00,     // Big-endian SHORT value left-aligned in 4-byte slot
+        hi, lo, 0x00, 0x00, // Big-endian SHORT value left-aligned in 4-byte slot
         0x00, 0x00, 0x00, 0x00, // Next IFD offset = 0
     ])
 }
@@ -220,8 +235,8 @@ pub fn build_ifd0_tiff(edit: &ExifIfd0Edit) -> Result<Option<Vec<u8>>, String> {
     // TIFF 6.0 requires IFD entries to be sorted in ascending tag ID order.
     entries.sort_by_key(|(tag, _)| *tag);
 
-    let entry_count = u16::try_from(entries.len())
-        .map_err(|_| "Too many EXIF IFD0 entries.".to_owned())?;
+    let entry_count =
+        u16::try_from(entries.len()).map_err(|_| "Too many EXIF IFD0 entries.".to_owned())?;
     let ifd_size = 2 + (entries.len() * 12) + 4;
     let data_start = 8 + ifd_size;
 
@@ -292,7 +307,10 @@ mod tests {
                 if let Ok(s) = scan {
                     assert_eq!(s.orientation, Some(code));
                     assert_eq!(s.findings.len(), 1);
-                    assert_eq!(s.findings.first().map(|f| f.field.as_str()), Some("Orientation"));
+                    assert_eq!(
+                        s.findings.first().map(|f| f.field.as_str()),
+                        Some("Orientation")
+                    );
                     assert_eq!(s.findings.first().map(|f| f.removable), Some(false));
                 }
             }
@@ -317,11 +335,26 @@ mod tests {
             assert!(scan.is_ok());
             if let Ok(s) = scan {
                 assert_eq!(s.orientation, Some(6));
-                assert!(s.findings.iter().any(|f| f.field == "Artist" && f.value == "Field Desk"));
-                assert!(s.findings.iter().any(|f| f.field == "Copyright" && f.value == "CC0"));
-                assert!(s.findings.iter().any(|f| f.field == "ImageDescription" && f.value == "North Ridge"));
-                assert!(s.findings.iter().any(|f| f.field == "Software" && f.value == "MetScar"));
-                assert!(s.findings.iter().any(|f| f.field == "DateTime" && f.value == "2026:12:30 12:00:00"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Artist" && f.value == "Field Desk"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Copyright" && f.value == "CC0"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "ImageDescription" && f.value == "North Ridge"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Software" && f.value == "MetScar"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "DateTime" && f.value == "2026:12:30 12:00:00"));
             }
         }
     }

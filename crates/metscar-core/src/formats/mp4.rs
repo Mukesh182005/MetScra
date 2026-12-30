@@ -38,7 +38,11 @@ struct BoxSlice<'a> {
     payload: &'a [u8],
 }
 
-fn parse_boxes<'a>(buf: &'a [u8], base_offset: usize, budget: &mut usize) -> Result<Vec<BoxSlice<'a>>, String> {
+fn parse_boxes<'a>(
+    buf: &'a [u8],
+    base_offset: usize,
+    budget: &mut usize,
+) -> Result<Vec<BoxSlice<'a>>, String> {
     let mut out = Vec::new();
     let mut pos = 0_usize;
 
@@ -123,14 +127,24 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
             }
             b"moov" => {
                 saw_moov = true;
-                ("Movie container (timestamps & metadata cleaned)".into(), StructureAction::Cleaned)
+                (
+                    "Movie container (timestamps & metadata cleaned)".into(),
+                    StructureAction::Cleaned,
+                )
             }
             b"mdat" => {
                 mdat_bytes = mdat_bytes.saturating_add(b.payload.len() as u64);
-                ("Compressed video/audio stream payload (bit-identical)".into(), StructureAction::Kept)
+                (
+                    "Compressed video/audio stream payload (bit-identical)".into(),
+                    StructureAction::Kept,
+                )
             }
-            b"uuid" | b"meta" | b"udta" => ("Metadata container box".into(), StructureAction::Removed),
-            b"free" | b"skip" | b"wide" => ("Padding / free space box".into(), StructureAction::Removed),
+            b"uuid" | b"meta" | b"udta" => {
+                ("Metadata container box".into(), StructureAction::Removed)
+            }
+            b"free" | b"skip" | b"wide" => {
+                ("Padding / free space box".into(), StructureAction::Removed)
+            }
             _ => ("ISO-BMFF box".into(), StructureAction::Kept),
         };
 
@@ -158,8 +172,20 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
                 )?;
             }
             b"uuid" => inspect_uuid(b.payload, "MP4 top-level uuid", &mut findings)?,
-            b"meta" => inspect_meta(b.payload, "MP4 top-level meta", 1, &mut budget, &mut findings)?,
-            b"udta" => inspect_udta(b.payload, "MP4 top-level udta", 1, &mut budget, &mut findings)?,
+            b"meta" => inspect_meta(
+                b.payload,
+                "MP4 top-level meta",
+                1,
+                &mut budget,
+                &mut findings,
+            )?,
+            b"udta" => inspect_udta(
+                b.payload,
+                "MP4 top-level udta",
+                1,
+                &mut budget,
+                &mut findings,
+            )?,
             _ => {}
         }
     }
@@ -169,17 +195,42 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInspect, String> {
     }
 
     details.summary = vec![
-        DetailItem { label: "Container brand".into(), value: major_brand },
-        DetailItem { label: "Top-level boxes".into(), value: top.len().to_string() },
-        DetailItem { label: "Tracks (trak)".into(), value: track_count.to_string() },
-        DetailItem { label: "Media payload (mdat)".into(), value: format!("{mdat_bytes} bytes (lossless kept)") },
-        DetailItem { label: "Metadata findings".into(), value: findings.len().to_string() },
+        DetailItem {
+            label: "Container brand".into(),
+            value: major_brand,
+        },
+        DetailItem {
+            label: "Top-level boxes".into(),
+            value: top.len().to_string(),
+        },
+        DetailItem {
+            label: "Tracks (trak)".into(),
+            value: track_count.to_string(),
+        },
+        DetailItem {
+            label: "Media payload (mdat)".into(),
+            value: format!("{mdat_bytes} bytes (lossless kept)"),
+        },
+        DetailItem {
+            label: "Metadata findings".into(),
+            value: findings.len().to_string(),
+        },
     ];
     details.contents.push(ContentSection {
         title: "ISO-BMFF Structure Summary".into(),
         items: vec![
-            DetailItem { label: "Top-level atoms".into(), value: top.iter().map(|b| fourcc_str(&b.kind)).collect::<Vec<_>>().join(", ") },
-            DetailItem { label: "Tracks detected".into(), value: track_count.to_string() },
+            DetailItem {
+                label: "Top-level atoms".into(),
+                value: top
+                    .iter()
+                    .map(|b| fourcc_str(&b.kind))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            },
+            DetailItem {
+                label: "Tracks detected".into(),
+                value: track_count.to_string(),
+            },
         ],
     });
 
@@ -233,10 +284,22 @@ fn inspect_container(
                 inspect_header_times(&c.kind, c.payload, path, findings);
             }
             b"udta" => {
-                inspect_udta(c.payload, &format!("{path}/udta"), depth + 1, budget, findings)?;
+                inspect_udta(
+                    c.payload,
+                    &format!("{path}/udta"),
+                    depth + 1,
+                    budget,
+                    findings,
+                )?;
             }
             b"meta" => {
-                inspect_meta(c.payload, &format!("{path}/meta"), depth + 1, budget, findings)?;
+                inspect_meta(
+                    c.payload,
+                    &format!("{path}/meta"),
+                    depth + 1,
+                    budget,
+                    findings,
+                )?;
             }
             b"uuid" => {
                 inspect_uuid(c.payload, &format!("{path}/uuid"), findings)?;
@@ -252,7 +315,10 @@ fn inspect_header_times(kind: &[u8; 4], payload: &[u8], path: &str, findings: &m
         return;
     };
     let (ctime, mtime) = if ver == 1 {
-        (read_u64_be(payload, 4).unwrap_or(0), read_u64_be(payload, 12).unwrap_or(0))
+        (
+            read_u64_be(payload, 4).unwrap_or(0),
+            read_u64_be(payload, 12).unwrap_or(0),
+        )
     } else {
         (
             u64::from(read_u32_be(payload, 4).unwrap_or(0)),
@@ -319,7 +385,13 @@ fn inspect_udta(
     let children = parse_boxes(payload, 0, budget)?;
     for c in children {
         if &c.kind == b"meta" {
-            inspect_meta(c.payload, &format!("{loc}/meta"), depth + 1, budget, findings)?;
+            inspect_meta(
+                c.payload,
+                &format!("{loc}/meta"),
+                depth + 1,
+                budget,
+                findings,
+            )?;
         } else if &c.kind == b"XMP_" {
             if let Ok(scan) = xmp::parse_xmp(c.payload, &format!("{loc}/XMP_"), findings.len()) {
                 findings.extend(scan.findings);
@@ -346,7 +418,13 @@ fn inspect_udta(
             } else {
                 val
             };
-            let mut f = make_finding(findings.len(), "MP4 udta", &label, &display, &format!("{loc}/{label}"));
+            let mut f = make_finding(
+                findings.len(),
+                "MP4 udta",
+                &label,
+                &display,
+                &format!("{loc}/{label}"),
+            );
             f.removable = true;
             findings.push(f);
         }
@@ -391,9 +469,10 @@ fn inspect_meta(
                     if klen < 8 || p.saturating_add(klen) > c.payload.len() {
                         break;
                     }
-                    let kname = String::from_utf8_lossy(c.payload.get(p + 8..p + klen).unwrap_or(&[]))
-                        .trim()
-                        .to_owned();
+                    let kname =
+                        String::from_utf8_lossy(c.payload.get(p + 8..p + klen).unwrap_or(&[]))
+                            .trim()
+                            .to_owned();
                     qt_keys.push(kname);
                     p = p.saturating_add(klen);
                 }
@@ -403,7 +482,13 @@ fn inspect_meta(
 
     for c in children {
         if &c.kind == b"ilst" {
-            inspect_ilst(c.payload, &format!("{loc}/ilst"), &qt_keys, budget, findings)?;
+            inspect_ilst(
+                c.payload,
+                &format!("{loc}/ilst"),
+                &qt_keys,
+                budget,
+                findings,
+            )?;
         }
     }
     Ok(())
@@ -469,7 +554,10 @@ fn inspect_ilst(
 
         for (dtype, val_bytes) in data_vals {
             let val_str = if matches!(dtype, 1..=3) {
-                String::from_utf8_lossy(val_bytes).trim_matches('\0').trim().to_owned()
+                String::from_utf8_lossy(val_bytes)
+                    .trim_matches('\0')
+                    .trim()
+                    .to_owned()
             } else if val_bytes.len() == 4 {
                 read_u32_be(val_bytes, 0).map_or_else(String::new, |v| v.to_string())
             } else {
@@ -483,7 +571,13 @@ fn inspect_ilst(
             } else {
                 "MP4 ilst"
             };
-            let mut f = make_finding(findings.len(), src, &label, &val_str, &format!("{loc}/{label}"));
+            let mut f = make_finding(
+                findings.len(),
+                src,
+                &label,
+                &val_str,
+                &format!("{loc}/{label}"),
+            );
             f.removable = true;
             findings.push(f);
         }
@@ -507,7 +601,9 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<VideoClean, Strin
     if !patch.strip_other_tags {
         for f in &ins.findings {
             if let Some(canon) = label_to_canonical(&f.field) {
-                merged.entry(canon.to_owned()).or_insert_with(|| f.value.clone());
+                merged
+                    .entry(canon.to_owned())
+                    .or_insert_with(|| f.value.clone());
             }
         }
     }
@@ -690,7 +786,9 @@ fn adjust_stco(payload: &[u8], delta: i64) -> Result<Vec<u8>, String> {
     for i in 0..count {
         let pos = 8 + i * 4;
         let orig = i64::from(read_u32_be(&out, pos).unwrap_or(0));
-        let shifted = orig.checked_add(delta).ok_or_else(|| "MP4 stco offset overflow.".to_owned())?;
+        let shifted = orig
+            .checked_add(delta)
+            .ok_or_else(|| "MP4 stco offset overflow.".to_owned())?;
         let new_val = u32::try_from(shifted)
             .map_err(|_| "MP4 stco offset out of 32-bit range after rewrite.".to_owned())?;
         if let Some(dst) = out.get_mut(pos..pos + 4) {
@@ -834,12 +932,16 @@ fn decode_qt_udta_string(payload: &[u8]) -> String {
     if payload.len() >= 4 {
         if let Some(len) = read_u16_be(payload, 0) {
             if usize::from(len) <= payload.len().saturating_sub(4) && len > 0 {
-                let s = String::from_utf8_lossy(payload.get(4..4 + usize::from(len)).unwrap_or(&[]));
+                let s =
+                    String::from_utf8_lossy(payload.get(4..4 + usize::from(len)).unwrap_or(&[]));
                 return s.trim_matches('\0').trim().to_owned();
             }
         }
     }
-    String::from_utf8_lossy(payload).trim_matches('\0').trim().to_owned()
+    String::from_utf8_lossy(payload)
+        .trim_matches('\0')
+        .trim()
+        .to_owned()
 }
 
 fn format_mac_epoch(secs_since_1904: u64) -> String {
@@ -877,7 +979,15 @@ fn looks_like_fourcc(s: &[u8]) -> bool {
 
 fn fourcc_str(b: &[u8; 4]) -> String {
     b.iter()
-        .map(|&ch| if ch == 0xA9 { '©' } else if (0x20..=0x7E).contains(&ch) { char::from(ch) } else { '?' })
+        .map(|&ch| {
+            if ch == 0xA9 {
+                '©'
+            } else if (0x20..=0x7E).contains(&ch) {
+                char::from(ch)
+            } else {
+                '?'
+            }
+        })
         .collect()
 }
 
@@ -908,9 +1018,15 @@ mod tests {
         // mvhd v0 with non-zero creation/modification timestamps (2026-01-01)
         let mut mvhd_p = vec![0_u8; 100];
         let ts: u32 = 3_850_000_000;
-        if let Some(d) = mvhd_p.get_mut(4..8) { d.copy_from_slice(&ts.to_be_bytes()); }
-        if let Some(d) = mvhd_p.get_mut(8..12) { d.copy_from_slice(&ts.to_be_bytes()); }
-        if let Some(d) = mvhd_p.get_mut(12..16) { d.copy_from_slice(&1000_u32.to_be_bytes()); }
+        if let Some(d) = mvhd_p.get_mut(4..8) {
+            d.copy_from_slice(&ts.to_be_bytes());
+        }
+        if let Some(d) = mvhd_p.get_mut(8..12) {
+            d.copy_from_slice(&ts.to_be_bytes());
+        }
+        if let Some(d) = mvhd_p.get_mut(12..16) {
+            d.copy_from_slice(&1000_u32.to_be_bytes());
+        }
         let mvhd = wrap_box(*b"mvhd", &mvhd_p).unwrap_or_default();
 
         // Build udta containing ©xyz GPS + ilst Author
@@ -930,8 +1046,12 @@ mod tests {
         // Placeholder stco pointing to exact mdat payload offset (we compute after measuring moov)
         let make_trak = |chunk_offset: u32| -> Vec<u8> {
             let mut stco_p = vec![0_u8; 12];
-            if let Some(d) = stco_p.get_mut(4..8) { d.copy_from_slice(&1_u32.to_be_bytes()); }
-            if let Some(d) = stco_p.get_mut(8..12) { d.copy_from_slice(&chunk_offset.to_be_bytes()); }
+            if let Some(d) = stco_p.get_mut(4..8) {
+                d.copy_from_slice(&1_u32.to_be_bytes());
+            }
+            if let Some(d) = stco_p.get_mut(8..12) {
+                d.copy_from_slice(&chunk_offset.to_be_bytes());
+            }
             let stco = wrap_box(*b"stco", &stco_p).unwrap_or_default();
             let stbl = wrap_box(*b"stbl", &stco).unwrap_or_default();
             let minf = wrap_box(*b"minf", &stbl).unwrap_or_default();
@@ -943,7 +1063,12 @@ mod tests {
         let probe_moov = wrap_box(*b"moov", &probe_moov_body).unwrap_or_default();
         let mdat_payload_offset = (ftyp.len() + probe_moov.len() + uuid.len() + 8) as u32;
 
-        let real_moov_body = [mvhd.as_slice(), make_trak(mdat_payload_offset).as_slice(), udta.as_slice()].concat();
+        let real_moov_body = [
+            mvhd.as_slice(),
+            make_trak(mdat_payload_offset).as_slice(),
+            udta.as_slice(),
+        ]
+        .concat();
         let real_moov = wrap_box(*b"moov", &real_moov_body).unwrap_or_default();
         let mdat = wrap_box(*b"mdat", b"RAW_VIDEO_FRAMES_12345678").unwrap_or_default();
 
@@ -956,9 +1081,18 @@ mod tests {
         let ins = inspect(&mp4);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field.contains("GPS") && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.value == "TEST_AUTHOR" && f.risk == Risk::High));
-            assert!(r.findings.iter().any(|f| f.field.contains("mvhd Creation Time")));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field.contains("GPS") && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.value == "TEST_AUTHOR" && f.risk == Risk::High));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field.contains("mvhd Creation Time")));
         }
 
         let cleaned = clean(&mp4);
@@ -973,7 +1107,10 @@ mod tests {
             assert!(stco_pos.is_some());
             if let Some(pos) = stco_pos {
                 let offset = read_u32_be(&c.bytes, pos + 12).unwrap_or(0) as usize;
-                assert_eq!(c.bytes.get(offset..offset + 25), Some(b"RAW_VIDEO_FRAMES_12345678".as_slice()));
+                assert_eq!(
+                    c.bytes.get(offset..offset + 25),
+                    Some(b"RAW_VIDEO_FRAMES_12345678".as_slice())
+                );
             }
         }
 
@@ -986,14 +1123,25 @@ mod tests {
         patch.fields.insert("artist".into(), "Camera Crew".into());
         let ed = crate::edit(&mp4, "clip.mp4", &patch);
         assert_eq!(ed.report.status, Some(crate::Status::Pass));
-        assert!(ed.report.after.iter().any(|f| f.field == "Title" && f.value == "Field Clip"));
-        assert!(ed.report.after.iter().any(|f| f.field == "Artist" && f.value == "Camera Crew"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Title" && f.value == "Field Clip"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Artist" && f.value == "Camera Crew"));
         if let Some(ed_bytes) = ed.output {
             let stco_pos = ed_bytes.windows(4).position(|w| w == b"stco");
             assert!(stco_pos.is_some());
             if let Some(pos) = stco_pos {
                 let offset = read_u32_be(&ed_bytes, pos + 12).unwrap_or(0) as usize;
-                assert_eq!(ed_bytes.get(offset..offset + 25), Some(b"RAW_VIDEO_FRAMES_12345678".as_slice()));
+                assert_eq!(
+                    ed_bytes.get(offset..offset + 25),
+                    Some(b"RAW_VIDEO_FRAMES_12345678".as_slice())
+                );
             }
         }
     }

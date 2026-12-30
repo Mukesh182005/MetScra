@@ -73,6 +73,57 @@ function makePlantedMp4(): Buffer {
   return Buffer.concat([ftyp, moov, mdat]);
 }
 
+function makePlantedWav(): Buffer {
+  const chunk = (cid: string, payload: Buffer): Buffer => {
+    const pad = payload.length % 2 === 1 ? Buffer.alloc(1) : Buffer.alloc(0);
+    const hdr = Buffer.alloc(8);
+    hdr.write(cid, 0, 4, "latin1");
+    hdr.writeUInt32LE(payload.length, 4);
+    return Buffer.concat([hdr, payload, pad]);
+  };
+  const fmt = Buffer.alloc(16);
+  fmt.writeUInt16LE(1, 0); // PCM
+  fmt.writeUInt16LE(1, 2); // mono
+  fmt.writeUInt32LE(8000, 4); // sample rate
+  fmt.writeUInt32LE(16000, 8); // byte rate
+  fmt.writeUInt16LE(2, 12); // block align
+  fmt.writeUInt16LE(16, 14); // bits/sample
+
+  const bext = Buffer.alloc(602);
+  bext.write("StudioTake", 0, "latin1");
+  bext.write("TEST_AUTHOR", 256, "latin1");
+  const ixml = Buffer.from("<BWFXML><PROJECT>SecretAudio</PROJECT></BWFXML>", "latin1");
+  const pcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  const body = Buffer.concat([chunk("fmt ", fmt), chunk("bext", bext), chunk("iXML", ixml), chunk("data", pcm)]);
+  const riffHdr = Buffer.alloc(12);
+  riffHdr.write("RIFF", 0, 4, "latin1");
+  riffHdr.writeUInt32LE(4 + body.length, 4);
+  riffHdr.write("WAVE", 8, 4, "latin1");
+  return Buffer.concat([riffHdr, body]);
+}
+
+function makePlantedPdf(): Buffer {
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert('hi')) >> >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n",
+    "4 0 obj\n<< /Author (TEST_AUTHOR) /Title (Secret Brief) >>\nendobj\n",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (const o of objs) {
+    offsets.push(Buffer.byteLength(pdf, "latin1"));
+    pdf += o;
+  }
+  const xrefPos = Buffer.byteLength(pdf, "latin1");
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, "latin1");
+}
+
 test("inspects, cleans and downloads an image completely offline with zero network requests", async ({
   page,
   context,
@@ -273,11 +324,22 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await page.getByTestId("clean-btn").click();
   await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
 
-  // 2. Local HTML Scraper (zero fetches + blocks http://localhost per T10)
+  // 2. Local HTML Scraper (zero fetches + blocks http://localhost per T10 + verifies score edge cases)
   await page.locator("header").getByRole("button", { name: /^Scraper$/i }).click();
   await page.locator("#metscar-url").fill("http://localhost");
   await page.getByRole("button", { name: /Inspect markup/i }).click();
   await expect(page.locator('[role="alert"]').first()).toContainText(/Blocked/i);
+  await page.locator("#metscar-url").fill("");
+  await page
+    .locator("#metscar-html")
+    .fill(
+      '<html><head><title>Hi</title><meta name="description" content="Too short">' +
+        '<script type="application/ld+json">{invalid json</script></head>' +
+        "<body><h1>One</h1><h1>Two</h1></body></html>",
+    );
+  await page.getByRole("button", { name: /Inspect markup/i }).click();
+  await expect(page.getByRole("heading", { name: /How this page presents/i })).toBeVisible();
+  await expect(page.getByText("(invalid JSON)", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Load sample page/i }).click();
   await expect(page.getByRole("heading", { name: /How this page presents/i })).toBeVisible();
   await expect(page.getByRole("complementary")).toContainText("The Quiet Return of the Printed Map — Fieldnotes Journal");
@@ -569,4 +631,48 @@ test("Day / Night wavy ripple toggle works across pages, desktop & mobile, rapid
   expect(await page.locator(".theme-ripple-rings, .theme-ripple-fallback").count()).toBe(0);
 
   expect(consoleErrors).toEqual([]);
+});
+
+test("cleans audio WAV metadata and deep-sanitizes PDF hazards offline with zero network calls", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  const networkRequests: string[] = [];
+  page.on("request", (req) => {
+    if (!req.url().startsWith("blob:")) networkRequests.push(`${req.method()} ${req.url()}`);
+  });
+  await context.setOffline(true);
+
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+
+  // 1. Audio Suite: WAV bext/iXML stripped losslessly to PASS
+  await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Audio$/i }).click();
+  await page.getByTestId("tool-opt-audio-remover").click();
+  await page.getByTestId("file-input").setInputFiles({
+    name: "voice.wav",
+    mimeType: "audio/wav",
+    buffer: makePlantedWav(),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("WAV audio");
+  await expect(page.locator(".findings-list")).toContainText("bext");
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+  await expect(page.getByTestId("after-empty")).toBeVisible();
+
+  // 2. Deep 8-Check PDF Sanitizer: /Info + /JavaScript stripped to PASS (.sanitized.pdf)
+  await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^PDF$/i }).click();
+  await page.getByTestId("tool-opt-pdf-sanitize").click();
+  await page.getByTestId("sanitize-file-input").setInputFiles({
+    name: "brief.pdf",
+    mimeType: "application/pdf",
+    buffer: makePlantedPdf(),
+  });
+  await page.getByTestId("pdf-sanitize-btn").click();
+  await expect(page.getByTestId("pdf-sanitize-result")).toContainText("PASS — No known risky fields found by MetScar");
+
+  expect(networkRequests).toEqual([]);
 });

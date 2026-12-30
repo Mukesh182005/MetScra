@@ -165,48 +165,203 @@ const MAX_DIFF_TOKENS: usize = 650; // Caps LCS DP table safely (~420k cells max
 /// Ordered longer-phrases-first so compound AI clichés match before single words.
 const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     // Template openers
-    ("in today's fast-paced world", "today", "Template Opener", Risk::High),
-    ("in today's rapidly evolving landscape", "today", "Template Opener", Risk::High),
-    ("in today's ever-evolving world", "today", "Template Opener", Risk::High),
-    ("in today's digital age", "today", "Template Opener", Risk::High),
-    ("in the rapidly evolving", "in the changing", "Template Opener", Risk::High),
-    ("in an era of", "now that we have", "Template Opener", Risk::Medium),
-    ("at the forefront of", "leading", "Template Opener", Risk::Medium),
-    ("in light of the fact that", "because", "Filler Phrase", Risk::Medium),
-    ("it is important to note that", "note that", "Filler Phrase", Risk::Medium),
-    ("it is worth noting that", "note that", "Filler Phrase", Risk::Medium),
-    ("it is worth mentioning that", "note that", "Filler Phrase", Risk::Medium),
-    ("due to the fact that", "because", "Filler Phrase", Risk::Medium),
+    (
+        "in today's fast-paced world",
+        "today",
+        "Template Opener",
+        Risk::High,
+    ),
+    (
+        "in today's rapidly evolving landscape",
+        "today",
+        "Template Opener",
+        Risk::High,
+    ),
+    (
+        "in today's ever-evolving world",
+        "today",
+        "Template Opener",
+        Risk::High,
+    ),
+    (
+        "in today's digital age",
+        "today",
+        "Template Opener",
+        Risk::High,
+    ),
+    (
+        "in the rapidly evolving",
+        "in the changing",
+        "Template Opener",
+        Risk::High,
+    ),
+    (
+        "in an era of",
+        "now that we have",
+        "Template Opener",
+        Risk::Medium,
+    ),
+    (
+        "at the forefront of",
+        "leading",
+        "Template Opener",
+        Risk::Medium,
+    ),
+    (
+        "in light of the fact that",
+        "because",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
+    (
+        "it is important to note that",
+        "note that",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
+    (
+        "it is worth noting that",
+        "note that",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
+    (
+        "it is worth mentioning that",
+        "note that",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
+    (
+        "due to the fact that",
+        "because",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
     ("for the purpose of", "to", "Filler Phrase", Risk::Low),
     ("with the aim of", "to", "Filler Phrase", Risk::Low),
-    ("at this point in time", "now", "Filler Phrase", Risk::Medium),
+    (
+        "at this point in time",
+        "now",
+        "Filler Phrase",
+        Risk::Medium,
+    ),
     ("on a daily basis", "daily", "Filler Phrase", Risk::Low),
     ("in order to", "to", "Filler Phrase", Risk::Low),
     // Significance inflation & promotional clichés
-    ("unlock the full potential", "make full use", "Promotional Fluff", Risk::High),
-    ("unlock the potential", "make better use", "Promotional Fluff", Risk::High),
-    ("embark on a journey", "start", "Significance Inflation", Risk::High),
-    ("navigate the complexities of", "handle", "AI Vocabulary", Risk::High),
-    ("navigate the complexities", "handle the details", "AI Vocabulary", Risk::High),
-    ("play a crucial role in", "matter a lot for", "Significance Inflation", Risk::Medium),
-    ("plays a crucial role in", "matters a lot for", "Significance Inflation", Risk::Medium),
-    ("play a pivotal role in", "matter for", "Significance Inflation", Risk::Medium),
-    ("plays a pivotal role in", "matters for", "Significance Inflation", Risk::Medium),
-    ("pave the way for", "open the door to", "Significance Inflation", Risk::Medium),
-    ("serves as a testament", "shows", "Significance Inflation", Risk::High),
-    ("a testament to", "a sign of", "Significance Inflation", Risk::High),
-    ("a stark reminder", "a clear reminder", "Significance Inflation", Risk::Medium),
-    ("double-edged sword", "mixed blessing", "AI Vocabulary", Risk::Medium),
-    ("paradigm shift", "major change", "Significance Inflation", Risk::High),
-    ("actionable insights", "practical lessons", "Promotional Fluff", Risk::Medium),
-    ("deep dive into", "close look at", "AI Vocabulary", Risk::Medium),
+    (
+        "unlock the full potential",
+        "make full use",
+        "Promotional Fluff",
+        Risk::High,
+    ),
+    (
+        "unlock the potential",
+        "make better use",
+        "Promotional Fluff",
+        Risk::High,
+    ),
+    (
+        "embark on a journey",
+        "start",
+        "Significance Inflation",
+        Risk::High,
+    ),
+    (
+        "navigate the complexities of",
+        "handle",
+        "AI Vocabulary",
+        Risk::High,
+    ),
+    (
+        "navigate the complexities",
+        "handle the details",
+        "AI Vocabulary",
+        Risk::High,
+    ),
+    (
+        "play a crucial role in",
+        "matter a lot for",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "plays a crucial role in",
+        "matters a lot for",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "play a pivotal role in",
+        "matter for",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "plays a pivotal role in",
+        "matters for",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "pave the way for",
+        "open the door to",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "serves as a testament",
+        "shows",
+        "Significance Inflation",
+        Risk::High,
+    ),
+    (
+        "a testament to",
+        "a sign of",
+        "Significance Inflation",
+        Risk::High,
+    ),
+    (
+        "a stark reminder",
+        "a clear reminder",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "double-edged sword",
+        "mixed blessing",
+        "AI Vocabulary",
+        Risk::Medium,
+    ),
+    (
+        "paradigm shift",
+        "major change",
+        "Significance Inflation",
+        Risk::High,
+    ),
+    (
+        "actionable insights",
+        "practical lessons",
+        "Promotional Fluff",
+        Risk::Medium,
+    ),
+    (
+        "deep dive into",
+        "close look at",
+        "AI Vocabulary",
+        Risk::Medium,
+    ),
     ("deep dive", "close look", "AI Vocabulary", Risk::Medium),
     ("a wide range of", "many", "Filler Phrase", Risk::Low),
     ("a vast array of", "many", "Filler Phrase", Risk::Medium),
     ("a plethora of", "many", "AI Vocabulary", Risk::High),
     ("a myriad of", "many", "AI Vocabulary", Risk::Medium),
     ("tapestry of", "mix of", "AI Vocabulary", Risk::High),
-    ("beacon of", "model of", "Significance Inflation", Risk::Medium),
+    (
+        "beacon of",
+        "model of",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
     ("in the realm of", "in", "AI Vocabulary", Risk::Medium),
     ("has the potential to", "can", "Hedging", Risk::Low),
     // Copula avoidance
@@ -219,30 +374,80 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     ("delves into", "explores", "AI Vocabulary", Risk::High),
     ("delve into", "explore", "AI Vocabulary", Risk::High),
     ("delve", "look closely", "AI Vocabulary", Risk::High),
-    ("revolutionizing", "changing", "Promotional Fluff", Risk::Medium),
+    (
+        "revolutionizing",
+        "changing",
+        "Promotional Fluff",
+        Risk::Medium,
+    ),
     ("revolutionize", "change", "Promotional Fluff", Risk::Medium),
     ("supercharge", "speed up", "Promotional Fluff", Risk::Medium),
     ("skyrocket", "jump", "Promotional Fluff", Risk::Medium),
     ("game-changing", "major", "Promotional Fluff", Risk::Medium),
-    ("game-changer", "major shift", "Promotional Fluff", Risk::Medium),
+    (
+        "game-changer",
+        "major shift",
+        "Promotional Fluff",
+        Risk::Medium,
+    ),
     ("cutting-edge", "modern", "Promotional Fluff", Risk::Medium),
-    ("state-of-the-art", "modern", "Promotional Fluff", Risk::Medium),
-    ("groundbreaking", "new", "Significance Inflation", Risk::Medium),
-    ("transformative", "major", "Significance Inflation", Risk::Medium),
-    ("thought-provoking", "interesting", "Promotional Fluff", Risk::Medium),
+    (
+        "state-of-the-art",
+        "modern",
+        "Promotional Fluff",
+        Risk::Medium,
+    ),
+    (
+        "groundbreaking",
+        "new",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "transformative",
+        "major",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "thought-provoking",
+        "interesting",
+        "Promotional Fluff",
+        Risk::Medium,
+    ),
     ("ever-evolving", "changing", "AI Vocabulary", Risk::Medium),
     ("ever-changing", "shifting", "AI Vocabulary", Risk::Medium),
-    ("rapidly evolving", "fast-changing", "AI Vocabulary", Risk::Medium),
+    (
+        "rapidly evolving",
+        "fast-changing",
+        "AI Vocabulary",
+        Risk::Medium,
+    ),
     ("multifaceted", "complex", "AI Vocabulary", Risk::Medium),
-    ("indispensable", "essential", "Significance Inflation", Risk::Medium),
-    ("unprecedented", "new", "Significance Inflation", Risk::Medium),
+    (
+        "indispensable",
+        "essential",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
+    (
+        "unprecedented",
+        "new",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
     ("unparalleled", "rare", "Promotional Fluff", Risk::Medium),
     ("meticulously", "carefully", "AI Vocabulary", Risk::Medium),
     ("meticulous", "careful", "AI Vocabulary", Risk::Medium),
     ("intricate", "detailed", "AI Vocabulary", Risk::Medium),
     ("nuanced", "subtle", "AI Vocabulary", Risk::Medium),
     ("bespoke", "custom", "Promotional Fluff", Risk::Medium),
-    ("paramount", "important", "Significance Inflation", Risk::Medium),
+    (
+        "paramount",
+        "important",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
     ("pivotal", "key", "Significance Inflation", Risk::Medium),
     ("seamlessly", "smoothly", "Hollow Intensifier", Risk::Medium),
     ("seamless", "smooth", "Hollow Intensifier", Risk::Medium),
@@ -250,7 +455,12 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
     ("comprehensive", "thorough", "Hollow Intensifier", Risk::Low),
     ("holistic", "complete", "AI Vocabulary", Risk::Medium),
     ("synergy", "teamwork", "AI Vocabulary", Risk::Medium),
-    ("cornerstone", "foundation", "Significance Inflation", Risk::Medium),
+    (
+        "cornerstone",
+        "foundation",
+        "Significance Inflation",
+        Risk::Medium,
+    ),
     ("catalyst", "spark", "AI Vocabulary", Risk::Medium),
     ("linchpin", "core piece", "AI Vocabulary", Risk::Medium),
     ("utilizing", "using", "AI Vocabulary", Risk::Medium),
@@ -286,26 +496,86 @@ const PHRASE_REPLACEMENTS: &[(&str, &str, &str, Risk)] = &[
 
 /// Forced casual / conversational crutches heavily injected when LLMs are prompted to "humanize" text.
 const HUMANIZER_CRUTCHES: &[(&str, &str)] = &[
-    ("here's the thing:", "Forced conversational opener frequently injected by AI humanizers."),
-    ("here's the thing,", "Forced conversational opener frequently injected by AI humanizers."),
-    ("here's the deal:", "Forced conversational opener frequently injected by AI humanizers."),
-    ("here's the truth:", "Forced conversational opener frequently injected by AI humanizers."),
-    ("let's be real,", "Faux-casual phrase commonly added when prompting AI to sound human."),
-    ("let's be real:", "Faux-casual phrase commonly added when prompting AI to sound human."),
-    ("let's be honest,", "Faux-casual phrase commonly added when prompting AI to sound human."),
-    ("let's be honest:", "Faux-casual phrase commonly added when prompting AI to sound human."),
-    ("truth be told,", "Conversational filler frequently used by AI humanizer prompts."),
-    ("at the end of the day,", "Overused wrap-up cliché common in humanized AI rewrites."),
-    ("think about it:", "Rhetorical prompt-style hook common in AI-humanized prose."),
-    ("think about it.", "Rhetorical hook frequently inserted by AI humanizers to fake punchiness."),
-    ("sound familiar?", "Rhetorical reader-hook template common in AI-humanized copy."),
-    ("spoiler alert:", "Playful crutch frequently added when AI tries to sound informal."),
-    ("plot twist:", "Playful crutch frequently added when AI tries to sound informal."),
-    ("guess what?", "Rhetorical filler often injected by AI humanizer rewrites."),
-    ("honestly,", "Sentence-initial conversational crutch often over-injected by AI humanizers."),
-    ("look,", "Sentence-initial conversational crutch often over-injected by AI humanizers."),
-    ("you see,", "Conversational crutch often over-injected by AI humanizers."),
-    ("now, here's where it gets interesting", "Formulaic AI-humanizer transition bridge."),
+    (
+        "here's the thing:",
+        "Forced conversational opener frequently injected by AI humanizers.",
+    ),
+    (
+        "here's the thing,",
+        "Forced conversational opener frequently injected by AI humanizers.",
+    ),
+    (
+        "here's the deal:",
+        "Forced conversational opener frequently injected by AI humanizers.",
+    ),
+    (
+        "here's the truth:",
+        "Forced conversational opener frequently injected by AI humanizers.",
+    ),
+    (
+        "let's be real,",
+        "Faux-casual phrase commonly added when prompting AI to sound human.",
+    ),
+    (
+        "let's be real:",
+        "Faux-casual phrase commonly added when prompting AI to sound human.",
+    ),
+    (
+        "let's be honest,",
+        "Faux-casual phrase commonly added when prompting AI to sound human.",
+    ),
+    (
+        "let's be honest:",
+        "Faux-casual phrase commonly added when prompting AI to sound human.",
+    ),
+    (
+        "truth be told,",
+        "Conversational filler frequently used by AI humanizer prompts.",
+    ),
+    (
+        "at the end of the day,",
+        "Overused wrap-up cliché common in humanized AI rewrites.",
+    ),
+    (
+        "think about it:",
+        "Rhetorical prompt-style hook common in AI-humanized prose.",
+    ),
+    (
+        "think about it.",
+        "Rhetorical hook frequently inserted by AI humanizers to fake punchiness.",
+    ),
+    (
+        "sound familiar?",
+        "Rhetorical reader-hook template common in AI-humanized copy.",
+    ),
+    (
+        "spoiler alert:",
+        "Playful crutch frequently added when AI tries to sound informal.",
+    ),
+    (
+        "plot twist:",
+        "Playful crutch frequently added when AI tries to sound informal.",
+    ),
+    (
+        "guess what?",
+        "Rhetorical filler often injected by AI humanizer rewrites.",
+    ),
+    (
+        "honestly,",
+        "Sentence-initial conversational crutch often over-injected by AI humanizers.",
+    ),
+    (
+        "look,",
+        "Sentence-initial conversational crutch often over-injected by AI humanizers.",
+    ),
+    (
+        "you see,",
+        "Conversational crutch often over-injected by AI humanizers.",
+    ),
+    (
+        "now, here's where it gets interesting",
+        "Formulaic AI-humanizer transition bridge.",
+    ),
 ];
 
 /// Chatbot preambles, outros, and generic conclusions.
@@ -362,7 +632,9 @@ fn audit_text_inner(input: &str, include_sentences: bool) -> AiAuditReport {
             sentences: Vec::new(),
             findings: Vec::new(),
             warnings: Vec::new(),
-            errors: vec!["Text is larger than 2 MB. Split it into smaller sections to audit.".to_owned()],
+            errors: vec![
+                "Text is larger than 2 MB. Split it into smaller sections to audit.".to_owned(),
+            ],
         };
     }
 
@@ -373,7 +645,8 @@ fn audit_text_inner(input: &str, include_sentences: bool) -> AiAuditReport {
     let line_starts = compute_line_starts(input);
 
     // 1. Layer 1: Hidden LLM Copy-Paste Unicode characters
-    let hidden_unicode_count = scan_hidden_unicode(input, &line_starts, &mut findings, &mut hit_spans);
+    let hidden_unicode_count =
+        scan_hidden_unicode(input, &line_starts, &mut findings, &mut hit_spans);
 
     // 2. Layer 2: Direct AI-isms (chatbot artifacts, 95+ phrases, superficial -ing tails, vague attributions, rule of three)
     let direct_hits = scan_direct_ai_patterns(input, &line_starts, &mut findings, &mut hit_spans);
@@ -406,8 +679,13 @@ fn audit_text_inner(input: &str, include_sentences: bool) -> AiAuditReport {
     );
 
     // 4. Layer 4: Formatting tells
-    let (formatting_hits, em_dashes_per_100_words) =
-        scan_formatting_patterns(input, word_count, &line_starts, &mut findings, &mut hit_spans);
+    let (formatting_hits, em_dashes_per_100_words) = scan_formatting_patterns(
+        input,
+        word_count,
+        &line_starts,
+        &mut findings,
+        &mut hit_spans,
+    );
 
     if word_count < 40 {
         warnings.push(
@@ -614,7 +892,10 @@ pub fn clean_text(input: &str, options: &AiCleanOptions) -> AiCleanOutcome {
     }
 }
 
-fn apply_deterministic_clean(input: &str, options: &AiCleanOptions) -> (String, Vec<AiCleanChange>) {
+fn apply_deterministic_clean(
+    input: &str,
+    options: &AiCleanOptions,
+) -> (String, Vec<AiCleanChange>) {
     let mut text = input.to_owned();
     let mut changes: Vec<AiCleanChange> = Vec::new();
 
@@ -861,7 +1142,11 @@ fn rewrite_contrastive_cadence(input: &str) -> (String, u32) {
                 out.push_str(before);
             }
             let cap_first = full.as_str().chars().next().is_some_and(char::is_uppercase);
-            out.push_str(if cap_first { "Mainly about " } else { "mainly about " });
+            out.push_str(if cap_first {
+                "Mainly about "
+            } else {
+                "mainly about "
+            });
             out.push_str(rhs);
             last = full.end();
             count3 += 1;
@@ -1238,11 +1523,10 @@ fn scan_direct_ai_patterns(
         }
     }
 
-    if let Ok(re_triad) = RegexBuilder::new(
-        r"\b([a-z]{4,16}),\s+([a-z]{4,16}),\s+and\s+(?:more\s+)?([a-z]{4,16})\b",
-    )
-    .case_insensitive(true)
-    .build()
+    if let Ok(re_triad) =
+        RegexBuilder::new(r"\b([a-z]{4,16}),\s+([a-z]{4,16}),\s+and\s+(?:more\s+)?([a-z]{4,16})\b")
+            .case_insensitive(true)
+            .build()
     {
         let triads: Vec<_> = re_triad.find_iter(input).collect();
         if triads.len() >= 2 {
@@ -1421,13 +1705,57 @@ fn scan_humanizer_patterns(
         .filter(|t| t.len() >= 4)
         .collect();
     let synonym_clusters: &[(&str, &[&str])] = &[
-        ("Tech/tool cycling", &["platform", "solution", "framework", "ecosystem", "toolkit", "infrastructure"]),
-        ("Progress/journey cycling", &["journey", "landscape", "pathway", "trajectory", "horizon", "evolution"]),
-        ("Problem/hurdle cycling", &["challenge", "hurdle", "obstacle", "bottleneck", "pitfall", "roadblock"]),
-        ("Impact/value cycling", &["impact", "value", "potential", "advantage", "outcome", "benefit"]),
+        (
+            "Tech/tool cycling",
+            &[
+                "platform",
+                "solution",
+                "framework",
+                "ecosystem",
+                "toolkit",
+                "infrastructure",
+            ],
+        ),
+        (
+            "Progress/journey cycling",
+            &[
+                "journey",
+                "landscape",
+                "pathway",
+                "trajectory",
+                "horizon",
+                "evolution",
+            ],
+        ),
+        (
+            "Problem/hurdle cycling",
+            &[
+                "challenge",
+                "hurdle",
+                "obstacle",
+                "bottleneck",
+                "pitfall",
+                "roadblock",
+            ],
+        ),
+        (
+            "Impact/value cycling",
+            &[
+                "impact",
+                "value",
+                "potential",
+                "advantage",
+                "outcome",
+                "benefit",
+            ],
+        ),
     ];
     for &(label, group) in synonym_clusters {
-        let found: Vec<&str> = group.iter().copied().filter(|w| tokens.contains(w)).collect();
+        let found: Vec<&str> = group
+            .iter()
+            .copied()
+            .filter(|w| tokens.contains(w))
+            .collect();
         if found.len() >= 3 {
             hits += 1;
             findings.push(AiFinding {
@@ -1722,7 +2050,18 @@ fn replace_preserving_case(input: &str, re: &Regex, replacement: &str) -> String
 fn is_decor_emoji(c: char) -> bool {
     matches!(
         c,
-        '🚀' | '✨' | '💡' | '🔥' | '📌' | '✅' | '⚡' | '🎯' | '🌟' | '👉' | '🧠' | '📈' | '🛠'
+        '🚀' | '✨'
+            | '💡'
+            | '🔥'
+            | '📌'
+            | '✅'
+            | '⚡'
+            | '🎯'
+            | '🌟'
+            | '👉'
+            | '🧠'
+            | '📈'
+            | '🛠'
     )
 }
 
@@ -1786,10 +2125,17 @@ mod tests {
         let before = audit_text(sample);
         assert_eq!(before.level, AiSignalLevel::High);
         assert!(before.ai_score >= 55, "score was {}", before.ai_score);
-        assert!(before.flagged_word_pct >= 50, "flagged_word_pct was {}", before.flagged_word_pct);
+        assert!(
+            before.flagged_word_pct >= 50,
+            "flagged_word_pct was {}",
+            before.flagged_word_pct
+        );
         assert!(before.flagged_sentence_pct >= 50);
         assert!(!before.category_counts.is_empty());
-        assert!(before.sentences.iter().any(|s| s.flagged && s.suggested_rewrite.is_some()));
+        assert!(before
+            .sentences
+            .iter()
+            .any(|s| s.flagged && s.suggested_rewrite.is_some()));
         assert!(before.metrics.hidden_unicode_count >= 1);
         assert!(before.metrics.direct_ai_hit_count >= 4);
 
@@ -1797,7 +2143,10 @@ mod tests {
         assert!(!cleaned.cleaned_text.contains('\u{202F}'));
         assert!(!cleaned.cleaned_text.contains("Sure! Here's"));
         assert!(!cleaned.cleaned_text.contains("I hope this helps"));
-        assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("leverage"));
+        assert!(!cleaned
+            .cleaned_text
+            .to_ascii_lowercase()
+            .contains("leverage"));
         assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("robust"));
         assert!(cleaned.after.ai_score < cleaned.before.ai_score);
         assert!(!cleaned.changes.is_empty());
@@ -1823,32 +2172,35 @@ mod tests {
             report.humanizer_score
         );
         assert!(report.flagged_sentence_pct >= 50);
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.category == "Contrastive Cadence")
-        );
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.category == "Humanizer Crutch")
-        );
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.category == "Synonym Cycling")
-        );
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.category == "Contrastive Cadence"));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.category == "Humanizer Crutch"));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.category == "Synonym Cycling"));
 
         let cleaned = clean_text(humanized, &AiCleanOptions::default());
         assert!(!cleaned.cleaned_text.starts_with("Honestly,"));
-        assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("not just about working harder"));
-        assert!(!cleaned.cleaned_text.to_ascii_lowercase().contains("less about speed and more about"));
+        assert!(!cleaned
+            .cleaned_text
+            .to_ascii_lowercase()
+            .contains("not just about working harder"));
+        assert!(!cleaned
+            .cleaned_text
+            .to_ascii_lowercase()
+            .contains("less about speed and more about"));
         assert!(cleaned.after.humanizer_score < cleaned.before.humanizer_score);
         assert!(
-            cleaned.changes.iter().any(|c| c.category == "Contrastive Cadence"),
+            cleaned
+                .changes
+                .iter()
+                .any(|c| c.category == "Contrastive Cadence"),
             "expected Contrastive Cadence rewrite in {:?}",
             cleaned.changes
         );

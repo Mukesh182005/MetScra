@@ -39,9 +39,20 @@ pub struct ImageClean {
 }
 
 enum Piece<'a> {
-    Standalone { offset: u64, marker: u8 },
-    Segment { offset: u64, marker: u8, payload: &'a [u8] },
-    Scan { offset: u64, header: &'a [u8], data: &'a [u8] },
+    Standalone {
+        offset: u64,
+        marker: u8,
+    },
+    Segment {
+        offset: u64,
+        marker: u8,
+        payload: &'a [u8],
+    },
+    Scan {
+        offset: u64,
+        header: &'a [u8],
+        data: &'a [u8],
+    },
 }
 
 struct ParsedJpeg<'a> {
@@ -74,7 +85,9 @@ fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(&[0xFF, 0xD8]);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_exif = false;
 
     // If the very first piece is a JFIF APP0 header, emit the stripped 14-byte JFIF
@@ -99,7 +112,9 @@ fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
                 write_segment(&mut out, 0xDA, header)?;
                 out.extend_from_slice(data);
             }
-            Piece::Segment { marker, payload, .. } => {
+            Piece::Segment {
+                marker, payload, ..
+            } => {
                 match *marker {
                     0xE0 if payload.starts_with(JFIF_HEADER) && payload.len() >= 14 => {
                         let Some(head12) = payload.get(..12) else {
@@ -137,9 +152,14 @@ fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
 
     let mut warnings = Vec::new();
     if saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 /// Targeted EXIF Remover: strips EXIF APP1 (GPS, camera/serial/MakerNotes/IFD1 thumbnail),
@@ -151,7 +171,9 @@ fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(&[0xFF, 0xD8]);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_exif = false;
 
     for piece in &parsed.pieces {
@@ -161,7 +183,9 @@ fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
                 write_segment(&mut out, 0xDA, header)?;
                 out.extend_from_slice(data);
             }
-            Piece::Segment { marker, payload, .. } => match *marker {
+            Piece::Segment {
+                marker, payload, ..
+            } => match *marker {
                 0xE0 if payload.starts_with(JFIF_HEADER) && payload.len() >= 14 => {
                     let Some(head12) = payload.get(..12) else {
                         return Err("Truncated JFIF header.".into());
@@ -204,7 +228,9 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(&[0xFF, 0xD8]);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_exif = false;
     let mut stripped_ai_exif = false;
     let mut stripped_any_ai = saw_c2pa;
@@ -216,7 +242,9 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
                 write_segment(&mut out, 0xDA, header)?;
                 out.extend_from_slice(data);
             }
-            Piece::Segment { marker, payload, .. } => match *marker {
+            Piece::Segment {
+                marker, payload, ..
+            } => match *marker {
                 0xEB if looks_like_c2pa_or_jumbf(payload) => {
                     stripped_any_ai = true;
                 }
@@ -269,7 +297,9 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
 
     let mut warnings = Vec::new();
     if saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
     if stripped_ai_exif {
         warnings.push(
@@ -283,7 +313,10 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
                 .into(),
         );
     }
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 /// Lossless opt-in JPEG metadata editor. Keeps entropy scan data, quantization/Huffman tables,
@@ -316,10 +349,15 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
                 "Artist" if !field_explicitly_touched("author") && ifd0.artist.is_none() => {
                     ifd0.artist = Some(f.value.clone());
                 }
-                "Copyright" if !field_explicitly_touched("copyright") && ifd0.copyright.is_none() => {
+                "Copyright"
+                    if !field_explicitly_touched("copyright") && ifd0.copyright.is_none() =>
+                {
                     ifd0.copyright = Some(f.value.clone());
                 }
-                "ImageDescription" if !field_explicitly_touched("description") && ifd0.image_description.is_none() => {
+                "ImageDescription"
+                    if !field_explicitly_touched("description")
+                        && ifd0.image_description.is_none() =>
+                {
                     ifd0.image_description = Some(f.value.clone());
                 }
                 "Software" if !field_explicitly_touched("software") && ifd0.software.is_none() => {
@@ -456,7 +494,9 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
                 write_segment(&mut out, 0xDA, header)?;
                 out.extend_from_slice(data);
             }
-            Piece::Segment { marker, payload, .. } => match *marker {
+            Piece::Segment {
+                marker, payload, ..
+            } => match *marker {
                 0xE0 if payload.starts_with(JFIF_HEADER) && payload.len() >= 14 => {
                     if patch.strip_other_tags {
                         let Some(head12) = payload.get(..12) else {
@@ -510,9 +550,14 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
 
     let mut warnings = Vec::new();
     if patch.strip_other_tags && saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 pub(crate) fn looks_like_ai_text(text: &str) -> bool {
@@ -530,7 +575,11 @@ pub(crate) fn looks_like_ai_text(text: &str) -> bool {
         || low.contains("digitalsourcetype")
 }
 
-fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result<(ImageInspect, bool), String> {
+fn analyze(
+    raw_bytes: &[u8],
+    parsed: &ParsedJpeg<'_>,
+    for_clean: bool,
+) -> Result<(ImageInspect, bool), String> {
     let mut findings = Vec::new();
     let mut details = base_details(raw_bytes);
     let mut exif_orientation: Option<u16> = None;
@@ -574,7 +623,11 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                 }
                 continue;
             }
-            Piece::Scan { offset, header, data } => {
+            Piece::Scan {
+                offset,
+                header,
+                data,
+            } => {
                 total_scan_bytes = total_scan_bytes.saturating_add(data.len() as u64);
                 if details.structure.len() < MAX_STRUCTURE_NODES {
                     details.structure.push(StructureNode {
@@ -588,7 +641,11 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                 }
                 continue;
             }
-            Piece::Segment { offset, marker, payload } => {
+            Piece::Segment {
+                offset,
+                marker,
+                payload,
+            } => {
                 if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
                     if let (Some(&prec), Some(h), Some(w), Some(&comp)) = (
                         payload.first(),
@@ -635,7 +692,10 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                 }
             }
         }
-        let Piece::Segment { marker, payload, .. } = piece else {
+        let Piece::Segment {
+            marker, payload, ..
+        } = piece
+        else {
             continue;
         };
         match *marker {
@@ -675,7 +735,12 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                         },
                     ));
                 } else {
-                    findings.push(app_finding(findings.len(), "APP0 Metadata", payload.len(), "JPEG APP0"));
+                    findings.push(app_finding(
+                        findings.len(),
+                        "APP0 Metadata",
+                        payload.len(),
+                        "JPEG APP0",
+                    ));
                 }
             }
             0xE1 => {
@@ -706,10 +771,17 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                         return Err("Extended XMP exceeds safety size limit.".into());
                     }
                     let chunk = rest.get(40..).unwrap_or(&[]).to_vec();
-                    let entry = ext_xmp.entry(guid).or_insert_with(|| (full_len, BTreeMap::new()));
+                    let entry = ext_xmp
+                        .entry(guid)
+                        .or_insert_with(|| (full_len, BTreeMap::new()));
                     entry.1.insert(offset, chunk);
                 } else {
-                    findings.push(app_finding(findings.len(), "APP1 Metadata", payload.len(), "JPEG APP1"));
+                    findings.push(app_finding(
+                        findings.len(),
+                        "APP1 Metadata",
+                        payload.len(),
+                        "JPEG APP1",
+                    ));
                 }
             }
             0xE2 => {
@@ -733,7 +805,12 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                         },
                     ));
                 } else {
-                    findings.push(app_finding(findings.len(), "APP2 Metadata", payload.len(), "JPEG APP2"));
+                    findings.push(app_finding(
+                        findings.len(),
+                        "APP2 Metadata",
+                        payload.len(),
+                        "JPEG APP2",
+                    ));
                 }
             }
             0xEB => {
@@ -752,7 +829,12 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
                         },
                     ));
                 } else {
-                    findings.push(app_finding(findings.len(), "APP11 Metadata", payload.len(), "JPEG APP11"));
+                    findings.push(app_finding(
+                        findings.len(),
+                        "APP11 Metadata",
+                        payload.len(),
+                        "JPEG APP11",
+                    ));
                 }
             }
             0xED => {
@@ -761,7 +843,12 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
             }
             0xEE => {
                 if !(payload.starts_with(b"Adobe") && payload.len() == 12) {
-                    findings.push(app_finding(findings.len(), "APP14 Metadata", payload.len(), "JPEG APP14"));
+                    findings.push(app_finding(
+                        findings.len(),
+                        "APP14 Metadata",
+                        payload.len(),
+                        "JPEG APP14",
+                    ));
                 }
             }
             m @ 0xE3..=0xEF => {
@@ -824,7 +911,10 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
             findings.len(),
             "JPEG",
             "ICC Profile",
-            &format!("{icc_total_bytes} bytes ({icc_chunks} segment{})", if icc_chunks == 1 { "" } else { "s" }),
+            &format!(
+                "{icc_total_bytes} bytes ({icc_chunks} segment{})",
+                if icc_chunks == 1 { "" } else { "s" }
+            ),
             "JPEG APP2 (ICC_PROFILE)",
         ));
     }
@@ -874,20 +964,54 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
         None => "Unknown",
     };
     details.summary = vec![
-        DetailItem { label: "Dimensions".into(), value: dimensions.unwrap_or_else(|| "Unknown".into()) },
-        DetailItem { label: "Encoding".into(), value: encoding_mode.unwrap_or("Unknown").into() },
-        DetailItem { label: "Bit depth".into(), value: bit_precision.map_or_else(|| "Unknown".into(), |b| format!("{b}-bit")) },
-        DetailItem { label: "Colour channels".into(), value: comp_label.into() },
-        DetailItem { label: "JFIF density".into(), value: jfif_density.unwrap_or_else(|| "Not set".into()) },
-        DetailItem { label: "Scan image data".into(), value: format!("{total_scan_bytes} bytes (lossless kept)") },
-        DetailItem { label: "ICC colour profile".into(), value: if icc_chunks > 0 { format!("{icc_total_bytes} bytes (kept)") } else { "None".into() } },
-        DetailItem { label: "Trailing bytes after EOI".into(), value: parsed.trailing.len().to_string() },
+        DetailItem {
+            label: "Dimensions".into(),
+            value: dimensions.unwrap_or_else(|| "Unknown".into()),
+        },
+        DetailItem {
+            label: "Encoding".into(),
+            value: encoding_mode.unwrap_or("Unknown").into(),
+        },
+        DetailItem {
+            label: "Bit depth".into(),
+            value: bit_precision.map_or_else(|| "Unknown".into(), |b| format!("{b}-bit")),
+        },
+        DetailItem {
+            label: "Colour channels".into(),
+            value: comp_label.into(),
+        },
+        DetailItem {
+            label: "JFIF density".into(),
+            value: jfif_density.unwrap_or_else(|| "Not set".into()),
+        },
+        DetailItem {
+            label: "Scan image data".into(),
+            value: format!("{total_scan_bytes} bytes (lossless kept)"),
+        },
+        DetailItem {
+            label: "ICC colour profile".into(),
+            value: if icc_chunks > 0 {
+                format!("{icc_total_bytes} bytes (kept)")
+            } else {
+                "None".into()
+            },
+        },
+        DetailItem {
+            label: "Trailing bytes after EOI".into(),
+            value: parsed.trailing.len().to_string(),
+        },
     ];
     details.contents.push(ContentSection {
         title: "JPEG Segments Summary".into(),
         items: vec![
-            DetailItem { label: "Total markers/segments".into(), value: details.structure.len().to_string() },
-            DetailItem { label: "Metadata findings".into(), value: findings.len().to_string() },
+            DetailItem {
+                label: "Total markers/segments".into(),
+                value: details.structure.len().to_string(),
+            },
+            DetailItem {
+                label: "Metadata findings".into(),
+                value: findings.len().to_string(),
+            },
         ],
     });
 
@@ -895,7 +1019,10 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result
 
     let mut warnings = Vec::new();
     if saw_c2pa && !for_clean {
-        warnings.push("C2PA Content Credentials detected; cleaning will remove cryptographic provenance.".into());
+        warnings.push(
+            "C2PA Content Credentials detected; cleaning will remove cryptographic provenance."
+                .into(),
+        );
     }
 
     Ok((
@@ -915,26 +1042,94 @@ fn describe_jpeg_segment(marker: u8, payload: &[u8]) -> (String, String, Structu
             let has_thumb = payload.len() > 14 || payload.get(12).copied().unwrap_or(0) > 0;
             (
                 "APP0 (JFIF)".into(),
-                if has_thumb { "JFIF header + embedded RGB thumbnail".into() } else { "JFIF density header".into() },
-                if has_thumb { StructureAction::Cleaned } else { StructureAction::Kept },
+                if has_thumb {
+                    "JFIF header + embedded RGB thumbnail".into()
+                } else {
+                    "JFIF density header".into()
+                },
+                if has_thumb {
+                    StructureAction::Cleaned
+                } else {
+                    StructureAction::Kept
+                },
             )
         }
-        0xE0 if payload.starts_with(JFXX_HEADER) => ("APP0 (JFXX)".into(), "JFIF extension thumbnail".into(), StructureAction::Removed),
-        0xE1 if payload.starts_with(EXIF_HEADER) => ("APP1 (EXIF)".into(), "Camera EXIF metadata block".into(), StructureAction::Removed),
-        0xE1 if payload.starts_with(XMP_HEADER) => ("APP1 (XMP)".into(), "Adobe XMP XML metadata".into(), StructureAction::Removed),
-        0xE1 if payload.starts_with(EXT_XMP_HEADER) => ("APP1 (ExtXMP)".into(), "Extended XMP chunk".into(), StructureAction::Removed),
-        0xE2 if payload.starts_with(ICC_HEADER) => ("APP2 (ICC_PROFILE)".into(), "Colour profile chunk".into(), StructureAction::Kept),
-        0xE2 if payload.starts_with(MPF_HEADER) => ("APP2 (MPF)".into(), "Multi-Picture Format index".into(), StructureAction::Removed),
-        0xEB if looks_like_c2pa_or_jumbf(payload) => ("APP11 (C2PA/JUMBF)".into(), "Content Credentials provenance box".into(), StructureAction::Removed),
-        0xED => ("APP13 (IPTC/Photoshop)".into(), "Photoshop IRB / IPTC metadata".into(), StructureAction::Removed),
-        0xEE if payload.starts_with(b"Adobe") && payload.len() == 12 => ("APP14 (Adobe)".into(), "Adobe DCT colour transform".into(), StructureAction::Kept),
-        0xE0..=0xEF => (format!("APP{}", marker - 0xE0), "Application metadata segment".into(), StructureAction::Removed),
-        0xFE => ("COM (Comment)".into(), "JPEG text comment".into(), StructureAction::Removed),
-        0xDB => ("DQT".into(), "Quantization table".into(), StructureAction::Kept),
+        0xE0 if payload.starts_with(JFXX_HEADER) => (
+            "APP0 (JFXX)".into(),
+            "JFIF extension thumbnail".into(),
+            StructureAction::Removed,
+        ),
+        0xE1 if payload.starts_with(EXIF_HEADER) => (
+            "APP1 (EXIF)".into(),
+            "Camera EXIF metadata block".into(),
+            StructureAction::Removed,
+        ),
+        0xE1 if payload.starts_with(XMP_HEADER) => (
+            "APP1 (XMP)".into(),
+            "Adobe XMP XML metadata".into(),
+            StructureAction::Removed,
+        ),
+        0xE1 if payload.starts_with(EXT_XMP_HEADER) => (
+            "APP1 (ExtXMP)".into(),
+            "Extended XMP chunk".into(),
+            StructureAction::Removed,
+        ),
+        0xE2 if payload.starts_with(ICC_HEADER) => (
+            "APP2 (ICC_PROFILE)".into(),
+            "Colour profile chunk".into(),
+            StructureAction::Kept,
+        ),
+        0xE2 if payload.starts_with(MPF_HEADER) => (
+            "APP2 (MPF)".into(),
+            "Multi-Picture Format index".into(),
+            StructureAction::Removed,
+        ),
+        0xEB if looks_like_c2pa_or_jumbf(payload) => (
+            "APP11 (C2PA/JUMBF)".into(),
+            "Content Credentials provenance box".into(),
+            StructureAction::Removed,
+        ),
+        0xED => (
+            "APP13 (IPTC/Photoshop)".into(),
+            "Photoshop IRB / IPTC metadata".into(),
+            StructureAction::Removed,
+        ),
+        0xEE if payload.starts_with(b"Adobe") && payload.len() == 12 => (
+            "APP14 (Adobe)".into(),
+            "Adobe DCT colour transform".into(),
+            StructureAction::Kept,
+        ),
+        0xE0..=0xEF => (
+            format!("APP{}", marker - 0xE0),
+            "Application metadata segment".into(),
+            StructureAction::Removed,
+        ),
+        0xFE => (
+            "COM (Comment)".into(),
+            "JPEG text comment".into(),
+            StructureAction::Removed,
+        ),
+        0xDB => (
+            "DQT".into(),
+            "Quantization table".into(),
+            StructureAction::Kept,
+        ),
         0xC4 => ("DHT".into(), "Huffman table".into(), StructureAction::Kept),
-        0xDD => ("DRI".into(), "Restart interval".into(), StructureAction::Kept),
-        0xC0..=0xCF => (format!("SOF{} (0xFF{marker:02X})", marker - 0xC0), "Frame header (dimensions & channels)".into(), StructureAction::Kept),
-        _ => (format!("Marker 0xFF{marker:02X}"), "JPEG structural segment".into(), StructureAction::Kept),
+        0xDD => (
+            "DRI".into(),
+            "Restart interval".into(),
+            StructureAction::Kept,
+        ),
+        0xC0..=0xCF => (
+            format!("SOF{} (0xFF{marker:02X})", marker - 0xC0),
+            "Frame header (dimensions & channels)".into(),
+            StructureAction::Kept,
+        ),
+        _ => (
+            format!("Marker 0xFF{marker:02X}"),
+            "JPEG structural segment".into(),
+            StructureAction::Kept,
+        ),
     }
 }
 
@@ -953,7 +1148,9 @@ fn walk_jpeg(bytes: &[u8]) -> Result<ParsedJpeg<'_>, String> {
             return Err("Truncated JPEG (missing EOI marker).".into());
         };
         if first != 0xFF {
-            return Err(format!("Corrupt JPEG structure at byte {pos} (expected 0xFF marker prefix)."));
+            return Err(format!(
+                "Corrupt JPEG structure at byte {pos} (expected 0xFF marker prefix)."
+            ));
         }
         while bytes.get(pos) == Some(&0xFF) {
             pos += 1;
@@ -991,7 +1188,9 @@ fn walk_jpeg(bytes: &[u8]) -> Result<ParsedJpeg<'_>, String> {
                     return Err("Truncated JPEG segment length.".into());
                 };
                 if seg_len < 2 {
-                    return Err(format!("Invalid JPEG segment length {seg_len} on marker 0x{marker:02X}."));
+                    return Err(format!(
+                        "Invalid JPEG segment length {seg_len} on marker 0x{marker:02X}."
+                    ));
                 }
                 let payload_start = pos + 2;
                 let Some(payload_end) = pos.checked_add(usize::from(seg_len)) else {
@@ -1090,7 +1289,8 @@ fn app_finding(id: usize, field: &str, byte_len: usize, location: &str) -> Findi
             category: "Software",
             risk: Risk::Medium,
             removable: true,
-            explanation: "Application-specific metadata segment that is not needed to display the image.",
+            explanation:
+                "Application-specific metadata segment that is not needed to display the image.",
         },
     )
 }
@@ -1144,9 +1344,9 @@ mod tests {
         // APP0 JFIF
         let mut jfif = vec![
             b'J', b'F', b'I', b'F', 0, // identifier
-            1, 1,                      // v1.1
-            1,                         // DPI units
-            0, 72, 0, 72,              // 72x72
+            1, 1, // v1.1
+            1, // DPI units
+            0, 72, 0, 72, // 72x72
         ];
         if jfif_thumb {
             jfif.extend_from_slice(&[1, 1, 255, 0, 0]); // 1x1 RGB thumbnail
@@ -1166,7 +1366,11 @@ mod tests {
         // SOF0 1x1, 1 component
         let _ = write_segment(&mut v, 0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
         // DHT minimal
-        let _ = write_segment(&mut v, 0xC4, &[0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = write_segment(
+            &mut v,
+            0xC4,
+            &[0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         // SOS + 2 bytes of scan data (including a stuffed 0xFF 0x00)
         let _ = write_segment(&mut v, 0xDA, &[1, 1, 0, 0, 63, 0]);
         v.extend_from_slice(&[0xFF, 0x00, 0x7F]);
@@ -1210,11 +1414,26 @@ mod tests {
         if let Ok(ins) = before {
             assert_eq!(ins.orientation, Some(6));
             assert!(ins.findings.iter().any(|f| f.field == "JFIF Thumbnail"));
-            assert!(ins.findings.iter().any(|f| f.field == "MPF Multi-Picture Data"));
-            assert!(ins.findings.iter().any(|f| f.field == "C2PA Content Credentials"));
-            assert!(ins.findings.iter().any(|f| f.field == "Comment" && f.value == "secret comment"));
-            assert!(ins.findings.iter().any(|f| f.field == "Trailing data after EOI"));
-            assert!(ins.findings.iter().any(|f| f.field == "dc:creator" && f.value == "TEST_AUTHOR"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "MPF Multi-Picture Data"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "C2PA Content Credentials"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Comment" && f.value == "secret comment"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Trailing data after EOI"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "dc:creator" && f.value == "TEST_AUTHOR"));
         }
 
         let cleaned = clean(&jpg);
@@ -1227,7 +1446,10 @@ mod tests {
                 // Only Orientation (6) and ICC Profile remain, and neither is removable.
                 assert_eq!(a.orientation, Some(6));
                 assert_eq!(a.findings.len(), 2);
-                assert!(a.findings.iter().all(|f| !f.removable && f.risk == Risk::Low));
+                assert!(a
+                    .findings
+                    .iter()
+                    .all(|f| !f.removable && f.risk == Risk::Low));
             }
         }
     }
@@ -1259,7 +1481,8 @@ mod tests {
             br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:rights>Studio CC</dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>"#,
         );
         let c2pa_seg = b"JP\0\0jumdc2pa-manifest";
-        let sd_com = b"a mountain ridge\nNegative prompt: blurry\nSteps: 20, Sampler: Euler, CFG scale: 7";
+        let sd_com =
+            b"a mountain ridge\nNegative prompt: blurry\nSteps: 20, Sampler: Euler, CFG scale: 7";
 
         let jpg = minimal_jpeg(
             &[
@@ -1281,7 +1504,10 @@ mod tests {
             if let Ok(a) = after {
                 assert_eq!(a.orientation, Some(6));
                 assert!(!a.findings.iter().any(|f| f.field == "Artist"));
-                assert!(a.findings.iter().any(|f| f.field == "dc:rights" && f.value == "Studio CC"));
+                assert!(a
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "dc:rights" && f.value == "Studio CC"));
             }
         }
 
@@ -1292,9 +1518,15 @@ mod tests {
             let after = inspect(&res.bytes);
             assert!(after.is_ok());
             if let Ok(a) = after {
-                assert!(!a.findings.iter().any(|f| f.field == "C2PA Content Credentials"));
+                assert!(!a
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "C2PA Content Credentials"));
                 assert!(!a.findings.iter().any(|f| f.field == "Comment"));
-                assert!(a.findings.iter().any(|f| f.field == "Artist" && f.value == "CAMERA_OWNER"));
+                assert!(a
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Artist" && f.value == "CAMERA_OWNER"));
             }
         }
 
@@ -1304,7 +1536,9 @@ mod tests {
             strip_other_tags: false,
             ..MetadataEditPatch::default()
         };
-        patch.fields.insert("author".into(), "<script>alert(1)</script>".into());
+        patch
+            .fields
+            .insert("author".into(), "<script>alert(1)</script>".into());
         let edited = crate::edit(&clean_jpg, "photo.jpg", &patch);
         assert_eq!(edited.report.status, Some(crate::Status::Pass));
         assert!(edited.output.is_some());

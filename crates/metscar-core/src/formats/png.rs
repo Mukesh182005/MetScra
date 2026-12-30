@@ -58,7 +58,9 @@ fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(PNG_SIGNATURE);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_exif = false;
 
     for chunk in &parsed.chunks {
@@ -79,10 +81,15 @@ fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
 
     let mut warnings = Vec::new();
     if saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
 
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
@@ -92,7 +99,9 @@ fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(PNG_SIGNATURE);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_exif = false;
 
     for chunk in &parsed.chunks {
@@ -156,7 +165,9 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
 
     let mut warnings = Vec::new();
     if saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
     if stripped_any_ai {
         warnings.push(
@@ -164,7 +175,10 @@ fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
                 .into(),
         );
     }
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 fn is_ai_png_text(key: &str, val: &str) -> bool {
@@ -229,15 +243,14 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
         edits.push((kw, val));
     }
 
-    let touched_keywords: Vec<String> = edits
-        .iter()
-        .map(|(k, _)| k.to_ascii_lowercase())
-        .collect();
+    let touched_keywords: Vec<String> = edits.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
 
     let mut out = Vec::with_capacity(bytes.len() + 512);
     out.extend_from_slice(PNG_SIGNATURE);
 
-    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let min_exif = ins
+        .orientation
+        .and_then(exif::build_minimal_orientation_tiff);
     let mut inserted_new = false;
 
     for chunk in &parsed.chunks {
@@ -273,7 +286,10 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
             _ => None,
         };
         if let Some(k) = chunk_kw {
-            if touched_keywords.iter().any(|tk| tk == &k.to_ascii_lowercase()) {
+            if touched_keywords
+                .iter()
+                .any(|tk| tk == &k.to_ascii_lowercase())
+            {
                 continue;
             }
         }
@@ -282,9 +298,14 @@ pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, Strin
 
     let mut warnings = Vec::new();
     if patch.strip_other_tags && saw_c2pa {
-        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+        warnings.push(
+            "C2PA Content Credentials were removed; cryptographic provenance is lost.".into(),
+        );
     }
-    Ok(ImageClean { bytes: out, warnings })
+    Ok(ImageClean {
+        bytes: out,
+        warnings,
+    })
 }
 
 fn canonical_png_keyword(key: &str) -> Option<&'static str> {
@@ -321,13 +342,17 @@ fn sanitize_png_keyword(raw: &str) -> Result<String, String> {
     }
     let clean = out.trim().to_owned();
     if clean.is_empty() || clean.len() > 79 {
-        return Err(format!("Invalid PNG keyword '{raw}' (must be 1..=79 printable ASCII characters)."));
+        return Err(format!(
+            "Invalid PNG keyword '{raw}' (must be 1..=79 printable ASCII characters)."
+        ));
     }
     Ok(clean)
 }
 
 fn write_png_text_chunk(out: &mut Vec<u8>, keyword: &str, value: &str) -> Result<(), String> {
-    let is_plain_ascii = value.bytes().all(|b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7E).contains(&b));
+    let is_plain_ascii = value
+        .bytes()
+        .all(|b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7E).contains(&b));
     if is_plain_ascii {
         let mut data = Vec::with_capacity(keyword.len() + 1 + value.len());
         data.extend_from_slice(keyword.as_bytes());
@@ -365,7 +390,11 @@ fn is_kept_display_chunk(kind: &[u8; 4]) -> bool {
     )
 }
 
-fn analyze(raw_bytes: &[u8], parsed: &ParsedPng<'_>, for_clean: bool) -> Result<(ImageInspect, bool), String> {
+fn analyze(
+    raw_bytes: &[u8],
+    parsed: &ParsedPng<'_>,
+    for_clean: bool,
+) -> Result<(ImageInspect, bool), String> {
     let mut findings = Vec::new();
     let mut details = base_details(raw_bytes);
     let mut exif_orientation: Option<u16> = None;
@@ -400,7 +429,11 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedPng<'_>, for_clean: bool) -> Result<
                 };
             }
             if let Some(&il) = chunk.data.get(12) {
-                interlace = if il == 1 { "Adam7 interlaced".into() } else { "None".into() };
+                interlace = if il == 1 {
+                    "Adam7 interlaced".into()
+                } else {
+                    "None".into()
+                };
             }
         } else if &chunk.kind == b"pHYs" && chunk.data.len() == 9 {
             if let (Some(x), Some(y), Some(&unit)) = (
@@ -427,7 +460,11 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedPng<'_>, for_clean: bool) -> Result<
                 detail: format!(
                     "{} data bytes · CRC valid · {}",
                     chunk.data.len(),
-                    if kept { "display chunk" } else { "metadata / ancillary chunk" }
+                    if kept {
+                        "display chunk"
+                    } else {
+                        "metadata / ancillary chunk"
+                    }
                 ),
                 action: if kept {
                     StructureAction::Kept
@@ -558,26 +595,57 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedPng<'_>, for_clean: bool) -> Result<
                 category: "Embedded media",
                 risk: Risk::High,
                 removable: true,
-                explanation: "Extra bytes appended after the PNG IEND marker that can hide attached data.",
+                explanation:
+                    "Extra bytes appended after the PNG IEND marker that can hide attached data.",
             },
         ));
     }
 
     details.summary = vec![
-        DetailItem { label: "Dimensions".into(), value: dimensions },
-        DetailItem { label: "Colour type".into(), value: color_type },
-        DetailItem { label: "Bit depth".into(), value: bit_depth },
-        DetailItem { label: "Interlace".into(), value: interlace },
-        DetailItem { label: "Pixel density (pHYs)".into(), value: phys_label },
-        DetailItem { label: "Compressed IDAT size".into(), value: format!("{idat_bytes} bytes") },
-        DetailItem { label: "Total chunks".into(), value: parsed.chunks.len().to_string() },
-        DetailItem { label: "Trailing bytes after IEND".into(), value: parsed.trailing.len().to_string() },
+        DetailItem {
+            label: "Dimensions".into(),
+            value: dimensions,
+        },
+        DetailItem {
+            label: "Colour type".into(),
+            value: color_type,
+        },
+        DetailItem {
+            label: "Bit depth".into(),
+            value: bit_depth,
+        },
+        DetailItem {
+            label: "Interlace".into(),
+            value: interlace,
+        },
+        DetailItem {
+            label: "Pixel density (pHYs)".into(),
+            value: phys_label,
+        },
+        DetailItem {
+            label: "Compressed IDAT size".into(),
+            value: format!("{idat_bytes} bytes"),
+        },
+        DetailItem {
+            label: "Total chunks".into(),
+            value: parsed.chunks.len().to_string(),
+        },
+        DetailItem {
+            label: "Trailing bytes after IEND".into(),
+            value: parsed.trailing.len().to_string(),
+        },
     ];
     details.contents.push(ContentSection {
         title: "PNG Chunks Summary".into(),
         items: vec![
-            DetailItem { label: "Chunks parsed (all CRCs valid)".into(), value: parsed.chunks.len().to_string() },
-            DetailItem { label: "Metadata findings".into(), value: findings.len().to_string() },
+            DetailItem {
+                label: "Chunks parsed (all CRCs valid)".into(),
+                value: parsed.chunks.len().to_string(),
+            },
+            DetailItem {
+                label: "Metadata findings".into(),
+                value: findings.len().to_string(),
+            },
         ],
     });
 
@@ -585,7 +653,10 @@ fn analyze(raw_bytes: &[u8], parsed: &ParsedPng<'_>, for_clean: bool) -> Result<
 
     let mut warnings = Vec::new();
     if saw_c2pa && !for_clean {
-        warnings.push("C2PA Content Credentials detected; cleaning will remove cryptographic provenance.".into());
+        warnings.push(
+            "C2PA Content Credentials detected; cleaning will remove cryptographic provenance."
+                .into(),
+        );
     }
 
     Ok((
@@ -652,7 +723,10 @@ fn parse_ztxt_chunk(data: &[u8]) -> Result<(String, String), String> {
     }
     let compressed = data.get(nul + 2..).unwrap_or(&[]);
     let raw = decompress_zlib_bounded(compressed, "PNG zTXt")?;
-    Ok((latin1_to_string(data.get(..nul).unwrap_or(&[])), latin1_to_string(&raw)))
+    Ok((
+        latin1_to_string(data.get(..nul).unwrap_or(&[])),
+        latin1_to_string(&raw),
+    ))
 }
 
 fn parse_itxt_chunk(data: &[u8]) -> Result<(String, String), String> {
@@ -699,7 +773,10 @@ fn parse_itxt_chunk(data: &[u8]) -> Result<(String, String), String> {
 
 fn parse_time_chunk(data: &[u8]) -> Result<String, String> {
     if data.len() != 7 {
-        return Err(format!("Invalid PNG tIME chunk length {} (expected 7).", data.len()));
+        return Err(format!(
+            "Invalid PNG tIME chunk length {} (expected 7).",
+            data.len()
+        ));
     }
     let year = read_u16_be(data, 0).unwrap_or(0);
     let month = data.get(2).copied().unwrap_or(0);
@@ -707,7 +784,9 @@ fn parse_time_chunk(data: &[u8]) -> Result<String, String> {
     let hour = data.get(4).copied().unwrap_or(0);
     let min = data.get(5).copied().unwrap_or(0);
     let sec = data.get(6).copied().unwrap_or(0);
-    Ok(format!("{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02} UTC"))
+    Ok(format!(
+        "{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02} UTC"
+    ))
 }
 
 fn parse_iccp_chunk(data: &[u8]) -> Result<String, String> {
@@ -737,7 +816,10 @@ fn decompress_zlib_bounded(compressed: &[u8], label: &str) -> Result<Vec<u8>, St
         .read_to_end(&mut out)
         .map_err(|e| format!("Corrupt compressed stream in {label}: {e}"))?;
     if out.len() > MAX_METADATA_TEXT_BYTES {
-        return Err(format!("{label} decompressed data exceeds {} MB safety limit.", MAX_METADATA_TEXT_BYTES / 1_048_576));
+        return Err(format!(
+            "{label} decompressed data exceeds {} MB safety limit.",
+            MAX_METADATA_TEXT_BYTES / 1_048_576
+        ));
     }
     Ok(out)
 }
@@ -773,7 +855,10 @@ fn walk_png(bytes: &[u8]) -> Result<ParsedPng<'_>, String> {
             return Err("PNG chunk CRC offset overflow.".into());
         };
         let Some(data) = bytes.get(data_start..data_end) else {
-            return Err(format!("Truncated PNG {} chunk data.", String::from_utf8_lossy(&kind)));
+            return Err(format!(
+                "Truncated PNG {} chunk data.",
+                String::from_utf8_lossy(&kind)
+            ));
         };
         let Some(expected_crc) = read_u32_be(bytes, data_end) else {
             return Err("Truncated PNG chunk CRC.".into());
@@ -911,12 +996,30 @@ mod tests {
         assert!(before.is_ok());
         if let Ok(ins) = before {
             assert_eq!(ins.orientation, Some(3));
-            assert!(ins.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
-            assert!(ins.findings.iter().any(|f| f.field == "Software" && f.value == "SecretEditor 1.0"));
-            assert!(ins.findings.iter().any(|f| f.field == "Comment" && f.value == "Hidden note"));
-            assert!(ins.findings.iter().any(|f| f.field == "Last Modification Time"));
-            assert!(ins.findings.iter().any(|f| f.field == "Trailing data after IEND"));
-            assert!(ins.findings.iter().any(|f| f.field == "ICC Profile" && !f.removable));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Author" && f.value == "TEST_AUTHOR" && f.risk == Risk::High));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Software" && f.value == "SecretEditor 1.0"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Comment" && f.value == "Hidden note"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Last Modification Time"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "Trailing data after IEND"));
+            assert!(ins
+                .findings
+                .iter()
+                .any(|f| f.field == "ICC Profile" && !f.removable));
         }
 
         let cleaned = clean(&png);
@@ -927,7 +1030,10 @@ mod tests {
             if let Ok(a) = after {
                 assert_eq!(a.orientation, Some(3));
                 assert_eq!(a.findings.len(), 2); // Orientation + ICC Profile
-                assert!(a.findings.iter().all(|f| !f.removable && f.risk == Risk::Low));
+                assert!(a
+                    .findings
+                    .iter()
+                    .all(|f| !f.removable && f.risk == Risk::Low));
             }
         }
     }
@@ -959,7 +1065,11 @@ mod tests {
                 (*b"eXIf", exif_tiff),
                 (*b"tEXt", b"Author\0TEST_AUTHOR".to_vec()),
                 (*b"tEXt", b"Software\0StudioCam 2.0".to_vec()),
-                (*b"tEXt", b"parameters\0a forest\nNegative prompt: blur\nSteps: 20, CFG scale: 7".to_vec()),
+                (
+                    *b"tEXt",
+                    b"parameters\0a forest\nNegative prompt: blur\nSteps: 20, CFG scale: 7"
+                        .to_vec(),
+                ),
                 (*b"tEXt", b"workflow\0{\"nodes\":[]}".to_vec()),
             ],
             &[],
@@ -974,7 +1084,10 @@ mod tests {
             if let Ok(ins) = a {
                 assert_eq!(ins.orientation, Some(3));
                 assert!(!ins.findings.iter().any(|f| f.value == "EXIF_ARTIST"));
-                assert!(ins.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
+                assert!(ins
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
             }
         }
 
@@ -985,9 +1098,18 @@ mod tests {
             let a = inspect(&c.bytes);
             assert!(a.is_ok());
             if let Ok(ins) = a {
-                assert!(!ins.findings.iter().any(|f| f.field == "parameters" || f.field == "workflow"));
-                assert!(ins.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
-                assert!(ins.findings.iter().any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
+                assert!(!ins
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "parameters" || f.field == "workflow"));
+                assert!(ins
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
+                assert!(ins
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
             }
         }
 
@@ -1007,7 +1129,11 @@ mod tests {
         let rm_out = crate::edit(&two_tag_png, "two.png", &rm_one);
         assert_eq!(rm_out.report.status, Some(crate::Status::Pass));
         assert!(!rm_out.report.after.iter().any(|f| f.field == "Author"));
-        assert!(rm_out.report.after.iter().any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
+        assert!(rm_out
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
 
         // 4. T22 + T23 Add ONLY an Author tag (including UTF-8 and XSS payload)
         let clean_png = minimal_png(&[], &[]);
@@ -1019,6 +1145,13 @@ mod tests {
         let add_out = crate::edit(&clean_png, "blank.png", &add_one);
         assert_eq!(add_out.report.status, Some(crate::Status::Pass));
         assert_eq!(add_out.report.after.len(), 1);
-        assert_eq!(add_out.report.after.first().map(|f| (f.field.as_str(), f.value.as_str())), Some(("Author", "TEST_AUTHOR")));
+        assert_eq!(
+            add_out
+                .report
+                .after
+                .first()
+                .map(|f| (f.field.as_str(), f.value.as_str())),
+            Some(("Author", "TEST_AUTHOR"))
+        );
     }
 }

@@ -41,27 +41,24 @@ export function InspectorCard({
   const aiRep = current?.kind === "ai" ? (current.aiClean?.after ?? current.aiReport) : undefined;
   const aiBefore = current?.kind === "ai" ? current.aiClean?.before : undefined;
   const targetScore = w?.score ?? 0;
-  const [shownScore, setShownScore] = useState(0);
+  const reducedMotion =
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [animScore, setAnimScore] = useState(0);
 
   useEffect(() => {
-    if (!w) {
-      setShownScore(0);
-      return;
-    }
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setShownScore(targetScore);
-      return;
-    }
+    if (!w || reducedMotion) return;
     let raf = 0;
     const start = performance.now();
     const tick = (t: number) => {
       const p = Math.min(1, (t - start) / 750);
-      setShownScore(Math.round(targetScore * (1 - Math.pow(1 - p, 3))));
+      setAnimScore(Math.round(targetScore * (1 - Math.pow(1 - p, 3))));
       if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [targetScore, w]);
+  }, [targetScore, w, reducedMotion]);
+
+  const shownScore = !w ? 0 : reducedMotion ? targetScore : animScore;
 
   const badgeInfo = (() => {
     if (!rep) return { text: "", cls: "" };

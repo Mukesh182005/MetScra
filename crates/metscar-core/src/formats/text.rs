@@ -53,7 +53,12 @@ pub fn inspect(bytes: &[u8], include_joiners: bool) -> Result<TextInspect, Strin
     })
 }
 
-fn build_text_details(bytes: &[u8], enc: TextEncoding, text: &str, findings: &[Finding]) -> FileDetails {
+fn build_text_details(
+    bytes: &[u8],
+    enc: TextEncoding,
+    text: &str,
+    findings: &[Finding],
+) -> FileDetails {
     let mut details = base_details(bytes);
     let enc_label = match enc {
         TextEncoding::Utf8 => "UTF-8 (no BOM)",
@@ -73,24 +78,60 @@ fn build_text_details(bytes: &[u8], enc: TextEncoding, text: &str, findings: &[F
     let word_count = text.split_whitespace().count();
     let char_count = text.chars().count();
     let non_ascii = text.chars().filter(|c| !c.is_ascii()).count();
-    let joiners = text.chars().filter(|&c| c == '\u{200C}' || c == '\u{200D}').count();
+    let joiners = text
+        .chars()
+        .filter(|&c| c == '\u{200C}' || c == '\u{200D}')
+        .count();
 
     details.summary = vec![
-        DetailItem { label: "Encoding".into(), value: enc_label.into() },
-        DetailItem { label: "Line endings".into(), value: eol_label },
-        DetailItem { label: "Lines".into(), value: line_count.to_string() },
-        DetailItem { label: "Words".into(), value: word_count.to_string() },
-        DetailItem { label: "Characters".into(), value: char_count.to_string() },
-        DetailItem { label: "Non-ASCII Unicode chars".into(), value: non_ascii.to_string() },
-        DetailItem { label: "Joiners (U+200C / U+200D)".into(), value: format!("{joiners} (preserved by default)") },
-        DetailItem { label: "Flagged patterns".into(), value: findings.len().to_string() },
+        DetailItem {
+            label: "Encoding".into(),
+            value: enc_label.into(),
+        },
+        DetailItem {
+            label: "Line endings".into(),
+            value: eol_label,
+        },
+        DetailItem {
+            label: "Lines".into(),
+            value: line_count.to_string(),
+        },
+        DetailItem {
+            label: "Words".into(),
+            value: word_count.to_string(),
+        },
+        DetailItem {
+            label: "Characters".into(),
+            value: char_count.to_string(),
+        },
+        DetailItem {
+            label: "Non-ASCII Unicode chars".into(),
+            value: non_ascii.to_string(),
+        },
+        DetailItem {
+            label: "Joiners (U+200C / U+200D)".into(),
+            value: format!("{joiners} (preserved by default)"),
+        },
+        DetailItem {
+            label: "Flagged patterns".into(),
+            value: findings.len().to_string(),
+        },
     ];
     details.contents.push(ContentSection {
         title: "Character Breakdown".into(),
         items: vec![
-            DetailItem { label: "ASCII characters".into(), value: char_count.saturating_sub(non_ascii).to_string() },
-            DetailItem { label: "Non-ASCII characters".into(), value: non_ascii.to_string() },
-            DetailItem { label: "ZWNJ / ZWJ joiners".into(), value: joiners.to_string() },
+            DetailItem {
+                label: "ASCII characters".into(),
+                value: char_count.saturating_sub(non_ascii).to_string(),
+            },
+            DetailItem {
+                label: "Non-ASCII characters".into(),
+                value: non_ascii.to_string(),
+            },
+            DetailItem {
+                label: "ZWNJ / ZWJ joiners".into(),
+                value: joiners.to_string(),
+            },
         ],
     });
     details.structure = vec![
@@ -107,7 +148,10 @@ fn build_text_details(bytes: &[u8], enc: TextEncoding, text: &str, findings: &[F
             name: format!("{line_count} line(s), {word_count} word(s)"),
             offset: None,
             size: text.len() as u64,
-            detail: format!("{} flagged finding(s) available for selective removal", findings.len()),
+            detail: format!(
+                "{} flagged finding(s) available for selective removal",
+                findings.len()
+            ),
             action: if findings.is_empty() {
                 StructureAction::Kept
             } else {
@@ -236,7 +280,8 @@ fn scan_text(text: &str, include_joiners: bool) -> Result<Vec<SpanFinding>, Stri
                 risk: Risk::High,
                 removable: true,
                 location: format!("Line {line}, column {col}"),
-                explanation: "Phone number found in the text that could identify or contact you.".into(),
+                explanation: "Phone number found in the text that could identify or contact you."
+                    .into(),
             },
         });
     }
@@ -277,7 +322,10 @@ fn scan_text(text: &str, include_joiners: bool) -> Result<Vec<SpanFinding>, Stri
     Ok(spans)
 }
 
-fn classify_hidden_char(ch: char, include_joiners: bool) -> Option<(&'static str, Risk, &'static str)> {
+fn classify_hidden_char(
+    ch: char,
+    include_joiners: bool,
+) -> Option<(&'static str, Risk, &'static str)> {
     let cp = ch as u32;
     match cp {
         // Bidi overrides & isolates (can disguise displayed text order)
@@ -470,7 +518,9 @@ fn build_line_starts(text: &str) -> Vec<usize> {
 }
 
 fn line_col(text: &str, line_starts: &[usize], byte_pos: usize) -> (usize, usize) {
-    let line_idx = line_starts.partition_point(|&s| s <= byte_pos).saturating_sub(1);
+    let line_idx = line_starts
+        .partition_point(|&s| s <= byte_pos)
+        .saturating_sub(1);
     let line_start = line_starts.get(line_idx).copied().unwrap_or(0);
     let col = text
         .get(line_start..byte_pos)
@@ -488,11 +538,22 @@ mod tests {
         let ins = inspect(sample.as_bytes(), false);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field == "Email address" && f.value == "alice@example.com" && f.location == "Line 1, column 9"));
-            assert!(r.findings.iter().any(|f| f.field == "Phone number" && f.value == "+91 98765 43210" && f.location == "Line 2, column 6"));
-            assert!(r.findings.iter().any(|f| f.field == "Phone number" && f.value == "9876543210" && f.location == "Line 2, column 25"));
-            assert!(r.findings.iter().any(|f| f.value == "U+200B" && f.location == "Line 3, column 7"));
-            assert!(r.findings.iter().any(|f| f.value == "U+202E" && f.risk == Risk::High && f.location == "Line 3, column 12"));
+            assert!(r.findings.iter().any(|f| f.field == "Email address"
+                && f.value == "alice@example.com"
+                && f.location == "Line 1, column 9"));
+            assert!(r.findings.iter().any(|f| f.field == "Phone number"
+                && f.value == "+91 98765 43210"
+                && f.location == "Line 2, column 6"));
+            assert!(r.findings.iter().any(|f| f.field == "Phone number"
+                && f.value == "9876543210"
+                && f.location == "Line 2, column 25"));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.value == "U+200B" && f.location == "Line 3, column 7"));
+            assert!(r.findings.iter().any(|f| f.value == "U+202E"
+                && f.risk == Risk::High
+                && f.location == "Line 3, column 12"));
         }
     }
 
@@ -503,7 +564,11 @@ mod tests {
         let ins = inspect(kannada.as_bytes(), false);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.is_empty(), "joiners must not be flagged by default: {:?}", r.findings);
+            assert!(
+                r.findings.is_empty(),
+                "joiners must not be flagged by default: {:?}",
+                r.findings
+            );
         }
 
         // Opt-in remove_joiners reports them
@@ -542,7 +607,10 @@ mod tests {
             let cleaned = clean(sample.as_bytes(), &opts);
             assert!(cleaned.is_ok());
             if let Ok(c) = cleaned {
-                assert_eq!(String::from_utf8_lossy(&c.bytes), "Email: \r\nPhone: 9876543210\r\n");
+                assert_eq!(
+                    String::from_utf8_lossy(&c.bytes),
+                    "Email: \r\nPhone: 9876543210\r\n"
+                );
             }
         }
     }

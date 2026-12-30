@@ -89,7 +89,11 @@ pub fn parse_xmp(xml_bytes: &[u8], location: &str, start_id: usize) -> Result<Xm
                 let end_tag: &str = qname.as_ref();
                 match stack.pop() {
                     Some(open) if open == end_tag => {}
-                    _ => return Err(format!("Mismatched closing tag </{end_tag}> in {location}.")),
+                    _ => {
+                        return Err(format!(
+                            "Mismatched closing tag </{end_tag}> in {location}."
+                        ))
+                    }
                 }
             }
             Ok(Event::Eof) => {
@@ -105,7 +109,9 @@ pub fn parse_xmp(xml_bytes: &[u8], location: &str, start_id: usize) -> Result<Xm
     }
 
     if !saw_element {
-        return Err(format!("XMP block in {location} contained no XML elements."));
+        return Err(format!(
+            "XMP block in {location} contained no XML elements."
+        ));
     }
 
     if scan.has_c2pa
@@ -138,7 +144,8 @@ pub fn parse_xmp(xml_bytes: &[u8], location: &str, start_id: usize) -> Result<Xm
                 category: "Technical",
                 risk: Risk::Low,
                 removable: true,
-                explanation: "Empty XMP XML container block that is not needed to display the file.",
+                explanation:
+                    "Empty XMP XML container block that is not needed to display the file.",
             },
         ));
     }
@@ -147,7 +154,10 @@ pub fn parse_xmp(xml_bytes: &[u8], location: &str, start_id: usize) -> Result<Xm
 }
 
 fn decode_char_ref(entity: &str) -> Option<char> {
-    if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
         u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
     } else if let Some(dec) = entity.strip_prefix('#') {
         dec.parse::<u32>().ok().and_then(char::from_u32)
@@ -168,7 +178,8 @@ fn inspect_element_attrs(
         scan.has_c2pa = true;
     }
     for attr_res in e.attributes() {
-        let attr = attr_res.map_err(|err| format!("Malformed XMP attribute in {location}: {err}"))?;
+        let attr =
+            attr_res.map_err(|err| format!("Malformed XMP attribute in {location}: {err}"))?;
         let key: &str = attr.key.as_ref();
         let val_raw: &str = attr.value.as_ref();
         let val = val_raw.trim();
@@ -460,8 +471,12 @@ mod tests {
         assert!(res.is_ok());
         if let Ok(scan) = res {
             assert_eq!(scan.orientation, Some(6));
-            assert!(scan.findings.iter().any(|f| f.field == "dc:creator" && f.value == "TEST_AUTHOR & Co" && f.risk == Risk::High));
-            assert!(scan.findings.iter().any(|f| f.field == "tiff:Model" && f.value == "TestCam" && f.risk == Risk::Medium));
+            assert!(scan.findings.iter().any(|f| f.field == "dc:creator"
+                && f.value == "TEST_AUTHOR & Co"
+                && f.risk == Risk::High));
+            assert!(scan.findings.iter().any(|f| f.field == "tiff:Model"
+                && f.value == "TestCam"
+                && f.risk == Risk::Medium));
         }
     }
 
@@ -495,9 +510,18 @@ mod tests {
             let scan = parse_xmp(&pkt, "JPEG APP1 (XMP)", 0);
             assert!(scan.is_ok());
             if let Ok(s) = scan {
-                assert!(s.findings.iter().any(|f| f.field == "dc:title" && f.value == "Ridge <1> & Co"));
-                assert!(s.findings.iter().any(|f| f.field == "dc:creator" && f.value == "Field \"Desk\""));
-                assert!(s.findings.iter().any(|f| f.field == "custom:Project_Code" && f.value == "M-42"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "dc:title" && f.value == "Ridge <1> & Co"));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "dc:creator" && f.value == "Field \"Desk\""));
+                assert!(s
+                    .findings
+                    .iter()
+                    .any(|f| f.field == "custom:Project_Code" && f.value == "M-42"));
             }
         }
     }

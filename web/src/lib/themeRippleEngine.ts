@@ -136,14 +136,14 @@ export function buildWavePolygon(
 ): string {
   const { baseR, amp, phase } = sampleWaveState(finalRadius, progress, direction);
 
-  const pts = new Array<string>(WAVE_POINTS);
+  const pts: string[] = [];
   const step = (Math.PI * 2) / WAVE_POINTS;
   for (let i = 0; i < WAVE_POINTS; i++) {
     const theta = i * step;
     const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * theta + phase));
     const x = cx + r * Math.cos(theta);
     const y = cy + r * Math.sin(theta);
-    pts[i] = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+    pts.push(`${x.toFixed(1)}px ${y.toFixed(1)}px`);
   }
   return `polygon(${pts.join(", ")})`;
 }
@@ -157,16 +157,16 @@ function buildWaveSvgPath(
   phase: number,
 ): string {
   if (baseR <= 1) return "";
-  const parts = new Array<string>(WAVE_POINTS + 1);
+  const parts: string[] = [];
   const step = (Math.PI * 2) / WAVE_POINTS;
   for (let i = 0; i < WAVE_POINTS; i++) {
     const theta = i * step;
     const r = Math.max(0, baseR + amp * Math.sin(WAVE_FREQUENCY * theta + phase));
     const x = cx + r * Math.cos(theta);
     const y = cy + r * Math.sin(theta);
-    parts[i] = `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    parts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
   }
-  parts[WAVE_POINTS] = "Z";
+  parts.push("Z");
   return parts.join(" ");
 }
 

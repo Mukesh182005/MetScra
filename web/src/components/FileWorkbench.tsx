@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -416,11 +416,16 @@ export function FileWorkbench(props: FileWorkbenchProps) {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [showAfterXray, setShowAfterXray] = useState(false);
 
-  useEffect(() => {
+  const [prevReset, setPrevReset] = useState<{ report: Report | null; isInspectOnly: boolean }>({
+    report,
+    isInspectOnly,
+  });
+  if (prevReset.report !== report || prevReset.isInspectOnly !== isInspectOnly) {
+    setPrevReset({ report, isInspectOnly });
     setSelectedIds({});
     setSubTab(isInspectOnly ? "all" : "risks");
     setShowAfterXray(false);
-  }, [report, isInspectOnly]);
+  }
 
   function triggerDownload() {
     if (!cleanOutcome) return;

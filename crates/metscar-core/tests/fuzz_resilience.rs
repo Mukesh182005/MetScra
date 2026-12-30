@@ -16,7 +16,11 @@ fn sample_png() -> Vec<u8> {
         for &b in bytes {
             c ^= u32::from(b);
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
         }
         c ^ 0xFFFF_FFFF
@@ -33,7 +37,10 @@ fn sample_png() -> Vec<u8> {
     let mut v = Vec::from(b"\x89PNG\r\n\x1a\n".as_slice());
     v.extend_from_slice(&chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
     v.extend_from_slice(&chunk(b"tEXt", b"Author\0TEST_AUTHOR"));
-    v.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0, 0, 0, 4, 0, 1]));
+    v.extend_from_slice(&chunk(
+        b"IDAT",
+        &[0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0, 0, 0, 4, 0, 1],
+    ));
     v.extend_from_slice(&chunk(b"IEND", &[]));
     v
 }
@@ -48,7 +55,8 @@ fn sample_docx() -> Vec<u8> {
         let _ = z.start_file("word/document.xml", opts);
         let _ = z.write_all(b"<w:document/>");
         let _ = z.start_file("docProps/core.xml", opts);
-        let _ = z.write_all(b"<coreProperties><dc:creator>TEST_AUTHOR</dc:creator></coreProperties>");
+        let _ =
+            z.write_all(b"<coreProperties><dc:creator>TEST_AUTHOR</dc:creator></coreProperties>");
         let _ = z.finish();
     }
     cur.into_inner()
@@ -74,8 +82,14 @@ fn check_invariants(bytes: &[u8], name: &str) {
     let outcome = clean(bytes, name, &CleanOptions::default());
     match outcome.report.status {
         Some(Status::Pass | Status::PassWithWarnings) => {
-            assert!(outcome.output.is_some(), "PASS status must return output bytes");
-            assert!(outcome.report.errors.is_empty(), "PASS status must have zero errors");
+            assert!(
+                outcome.output.is_some(),
+                "PASS status must return output bytes"
+            );
+            assert!(
+                outcome.report.errors.is_empty(),
+                "PASS status must have zero errors"
+            );
             assert!(
                 !outcome
                     .report
@@ -86,7 +100,10 @@ fn check_invariants(bytes: &[u8], name: &str) {
             );
         }
         _ => {
-            assert!(outcome.output.is_none(), "FAIL/ERROR status must never return output bytes");
+            assert!(
+                outcome.output.is_none(),
+                "FAIL/ERROR status must never return output bytes"
+            );
         }
     }
 }

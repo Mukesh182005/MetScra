@@ -467,7 +467,7 @@ function highlightCode(code: string): React.ReactNode[] {
   return parts
     .filter((p): p is string => p !== undefined && p !== "")
     .map((p, i) => {
-      if (/^"/.test(p))
+      if (p.startsWith('"'))
         return (
           <span key={i} className="code-str">
             {p}

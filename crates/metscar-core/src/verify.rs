@@ -50,7 +50,9 @@ pub fn check_no_added_metadata(
         if f.field == "ICC Profile" && had_icc {
             continue;
         }
-        let existed = before.iter().any(|b| b.field == f.field && b.value == f.value);
+        let existed = before
+            .iter()
+            .any(|b| b.field == f.field && b.value == f.value);
         if !existed {
             return Err(format!(
                 "Verification failed: unexpected metadata field '{}' appeared in cleaned output.",
@@ -64,7 +66,10 @@ pub fn check_no_added_metadata(
 /// Ensure cleaning a document (such as DOCX) did not introduce any new metadata fields.
 /// Existing non-removable findings and preserved display tags (`Orientation`, `ICC Profile`)
 /// on embedded images are allowed.
-pub fn check_no_added_document_metadata(before: &[Finding], after: &[Finding]) -> Result<(), String> {
+pub fn check_no_added_document_metadata(
+    before: &[Finding],
+    after: &[Finding],
+) -> Result<(), String> {
     for f in after {
         let same_exact = before
             .iter()
@@ -211,28 +216,48 @@ mod tests {
 
     #[test]
     fn errors_always_win() {
-        assert_eq!(decide_status(true, &["boom".into()], &[], false), Status::Error);
+        assert_eq!(
+            decide_status(true, &["boom".into()], &[], false),
+            Status::Error
+        );
         assert_eq!(decide_status(false, &[], &[], false), Status::Error);
     }
 
     #[test]
     fn removable_risky_left_is_fail() {
-        assert_eq!(decide_status(true, &[], &[finding("Artist", Risk::High, true)], false), Status::Fail);
-        assert_eq!(decide_status(true, &[], &[finding("Model", Risk::Medium, true)], false), Status::Fail);
+        assert_eq!(
+            decide_status(true, &[], &[finding("Artist", Risk::High, true)], false),
+            Status::Fail
+        );
+        assert_eq!(
+            decide_status(true, &[], &[finding("Model", Risk::Medium, true)], false),
+            Status::Fail
+        );
     }
 
     #[test]
     fn low_removable_left_is_still_pass() {
-        assert_eq!(decide_status(true, &[], &[finding("ColorSpace", Risk::Low, true)], false), Status::Pass);
+        assert_eq!(
+            decide_status(true, &[], &[finding("ColorSpace", Risk::Low, true)], false),
+            Status::Pass
+        );
     }
 
     #[test]
     fn unremovable_risk_or_warnings_give_pass_with_warnings() {
         assert_eq!(
-            decide_status(true, &[], &[finding("Attachment", Risk::High, false)], false),
+            decide_status(
+                true,
+                &[],
+                &[finding("Attachment", Risk::High, false)],
+                false
+            ),
             Status::PassWithWarnings
         );
-        assert_eq!(decide_status(true, &[], &[], true), Status::PassWithWarnings);
+        assert_eq!(
+            decide_status(true, &[], &[], true),
+            Status::PassWithWarnings
+        );
     }
 
     #[test]
@@ -246,8 +271,12 @@ mod tests {
     #[test]
     fn rejects_added_orientation_or_new_fields() {
         let orient = finding("Orientation", Risk::Low, false);
-        assert!(check_no_added_metadata(&[], None, std::slice::from_ref(&orient), Some(6)).is_err());
-        assert!(check_no_added_metadata(&[], Some(6), std::slice::from_ref(&orient), Some(6)).is_ok());
+        assert!(
+            check_no_added_metadata(&[], None, std::slice::from_ref(&orient), Some(6)).is_err()
+        );
+        assert!(
+            check_no_added_metadata(&[], Some(6), std::slice::from_ref(&orient), Some(6)).is_ok()
+        );
         let extra = finding("Software", Risk::Medium, true);
         assert!(check_no_added_metadata(&[], None, &[extra], None).is_err());
     }

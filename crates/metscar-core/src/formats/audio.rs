@@ -185,7 +185,10 @@ pub fn inspect(bytes: &[u8], file_type: FileType) -> Result<AudioInspect, String
     } else if details.structure.len() < MAX_STRUCTURE_NODES {
         details.structure.push(StructureNode {
             kind: "Audio Stream".into(),
-            name: format!("{} audio frames", file_type.extension().to_ascii_uppercase()),
+            name: format!(
+                "{} audio frames",
+                file_type.extension().to_ascii_uppercase()
+            ),
             offset: None,
             size: bytes.len() as u64,
             detail: "Lossless audio payload kept bit-identical on clean".into(),
@@ -330,8 +333,7 @@ pub fn edit(
         if k.is_empty() {
             continue;
         }
-        let Some(key) = ItemKey::from_key(primary_type, k)
-            .or_else(|| canonical_audio_item_key(k))
+        let Some(key) = ItemKey::from_key(primary_type, k).or_else(|| canonical_audio_item_key(k))
         else {
             warnings.push(format!(
                 "Custom tag '{k}' is not a standard {} tag key and was skipped.",
@@ -496,7 +498,8 @@ fn inspect_wav_chunks(
                 },
             ));
         } else if &id == b"iXML" {
-            let snippet = String::from_utf8_lossy(payload.get(..payload.len().min(200)).unwrap_or(payload));
+            let snippet =
+                String::from_utf8_lossy(payload.get(..payload.len().min(200)).unwrap_or(payload));
             findings.push(build_with_assessment(
                 findings.len(),
                 "WAV iXML Production Data",
@@ -552,7 +555,8 @@ fn inspect_wav_chunks(
                 category: "Hidden data",
                 risk: Risk::High,
                 removable: true,
-                explanation: "Extra bytes appended past the declared WAV RIFF length; stripped on clean.",
+                explanation:
+                    "Extra bytes appended past the declared WAV RIFF length; stripped on clean.",
             },
         ));
     }
@@ -816,14 +820,20 @@ mod tests {
         let ins = inspect(&wav, FileType::Wav);
         assert!(ins.is_ok());
         if let Ok(r) = ins {
-            assert!(r.findings.iter().any(|f| f.field == "Broadcast Wave (bext)" && f.value.contains("TEST_AUTHOR")));
+            assert!(r
+                .findings
+                .iter()
+                .any(|f| f.field == "Broadcast Wave (bext)" && f.value.contains("TEST_AUTHOR")));
         }
 
         let cleaned = clean(&wav, FileType::Wav);
         assert!(cleaned.is_ok());
         if let Ok(c) = cleaned {
             assert!(!c.bytes.windows(11).any(|w| w == b"TEST_AUTHOR"));
-            assert!(c.bytes.windows(8).any(|w| w == [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]));
+            assert!(c
+                .bytes
+                .windows(8)
+                .any(|w| w == [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]));
             let after = inspect(&c.bytes, FileType::Wav);
             assert!(after.is_ok_and(|a| a.findings.is_empty()));
         }
@@ -832,11 +842,21 @@ mod tests {
             strip_other_tags: true,
             ..MetadataEditPatch::default()
         };
-        patch.fields.insert("title".into(), "Dawn Field Recording".into());
+        patch
+            .fields
+            .insert("title".into(), "Dawn Field Recording".into());
         patch.fields.insert("artist".into(), "Audio Desk".into());
         let ed = crate::edit(&wav, "field.wav", &patch);
         assert_eq!(ed.report.status, Some(crate::Status::Pass));
-        assert!(ed.report.after.iter().any(|f| f.field == "Title" && f.value == "Dawn Field Recording"));
-        assert!(ed.report.after.iter().any(|f| f.field == "Artist" && f.value == "Audio Desk"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Title" && f.value == "Dawn Field Recording"));
+        assert!(ed
+            .report
+            .after
+            .iter()
+            .any(|f| f.field == "Artist" && f.value == "Audio Desk"));
     }
 }
