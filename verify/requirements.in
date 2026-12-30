@@ -1,0 +1,6 @@
+# Development-only verification tools. Never shipped to the website.
+pytest
+pillow
+pikepdf
+python-docx
+mutagen

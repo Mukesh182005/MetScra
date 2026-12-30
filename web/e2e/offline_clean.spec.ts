@@ -1,0 +1,495 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+
+function makePlantedPng(authorValue = "TEST_AUTHOR"): Buffer {
+  function crc32(bytes: Uint8Array): number {
+    let c = 0xffffffff;
+    for (const b of bytes) {
+      c ^= b;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function chunk(type: string, data: Uint8Array): Uint8Array {
+    const out = new Uint8Array(12 + data.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length, false);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+    return out;
+  }
+
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = chunk("IHDR", new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+  const author = chunk("tEXt", new TextEncoder().encode(`Author\0${authorValue}`));
+  const software = chunk("tEXt", new TextEncoder().encode("Software\0TestSuiteCam 2.0"));
+  const idat = chunk("IDAT", new Uint8Array([0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01]));
+  const iend = chunk("IEND", new Uint8Array(0));
+  const trailing = new TextEncoder().encode("SECRET_TRAILING_BYTES");
+
+  return Buffer.concat([sig, ihdr, author, software, idat, iend, trailing].map((u) => Buffer.from(u)));
+}
+
+test("inspects, cleans and downloads an image completely offline with zero network requests", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
+  await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
+  await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
+
+  const networkRequests: string[] = [];
+  page.on("request", (req) => {
+    const url = req.url();
+    if (!url.startsWith("blob:")) {
+      networkRequests.push(`${req.method()} ${url}`);
+    }
+  });
+  await context.setOffline(true);
+
+  // Verify exact top navigation order: Inspect, Cleaner, Scraper (untouched!), Tools, API, Engine & CLI, Guides & Docs
+  const navLabels = await page
+    .locator("header nav button")
+    .allTextContents()
+    .then((items) => items.map((t) => t.replace(/^\d+\s*/, "").trim()));
+  expect(navLabels).toEqual([
+    "Inspect",
+    "Cleaner",
+    "Scraper",
+    "Tools",
+    "API",
+    "Engine & CLI",
+    "Guides & Docs",
+  ]);
+
+  // Navigate to Guides & Docs (How it works tab), then Inspect while offline.
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
+  await page.getByRole("tab", { name: /^How it works$/i }).click();
+  await expect(page.getByRole("heading", { name: /Honest limits/i })).toBeVisible();
+  await page.locator("header").getByRole("button", { name: /^Inspect$/i }).click();
+  await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+
+  const planted = makePlantedPng();
+  await page.getByTestId("file-input").setInputFiles({
+    name: "holiday.png",
+    mimeType: "image/png",
+    buffer: planted,
+  });
+
+  // On 01 Inspect, Full X-Ray (All) shows findings, SHA-256, and File Structure right away!
+  await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await expect(page.locator(".findings-list")).toContainText("HIGH RISK");
+  await expect(page.locator(".findings-list")).toContainText("TEST_AUTHOR");
+  await expect(page.locator(".findings-list")).toContainText("Trailing data after IEND");
+  await expect(page.getByTestId("sha256-value")).toHaveText(/^[0-9a-f]{64}$/);
+  await expect(page.getByTestId("structure-table")).toContainText("IHDR");
+  await expect(page.getByTestId("structure-table")).toContainText("Bytes after IEND");
+
+  // Hand off the same file straight to 02 Cleaner and click "Clear all things"
+  await page.getByTestId("goto-cleaner-btn").click();
+  await expect(page.getByRole("heading", { name: /Clean & verify/i })).toBeVisible();
+  await expect(page.getByTestId("clean-btn")).toContainText("Clear all things");
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+  await expect(page.getByTestId("after-empty")).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("download-btn").click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("holiday.clean.png");
+  const savedPath = await download.path();
+  expect(savedPath).toBeTruthy();
+  if (savedPath) {
+    const cleanedBytes = readFileSync(savedPath);
+    expect(cleanedBytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(
+      true,
+    );
+    const rawStr = cleanedBytes.toString("latin1");
+    expect(rawStr).not.toContain("TEST_AUTHOR");
+    expect(rawStr).not.toContain("TestSuiteCam");
+    expect(rawStr).not.toContain("SECRET_TRAILING_BYTES");
+  }
+
+  expect(networkRequests).toEqual([]);
+});
+
+test("renders hostile XSS metadata strictly as text and supports offline selective text cleaning + keyboard nav", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
+  await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
+  await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
+
+  const networkRequests: string[] = [];
+  page.on("request", (req) => {
+    if (!req.url().startsWith("blob:")) networkRequests.push(`${req.method()} ${req.url()}`);
+  });
+  await context.setOffline(true);
+
+  // 1. XSS payload in PNG Author must render as literal text, never execute script.
+  const xssPayload = '<img src=x onerror="window.__xss=1">';
+  await page.getByTestId("file-input").setInputFiles({
+    name: "xss.png",
+    mimeType: "image/png",
+    buffer: makePlantedPng(xssPayload),
+  });
+  await expect(page.locator(".findings-list")).toContainText(xssPayload);
+  const executed = await page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+  expect(executed).toBeUndefined();
+
+  // 2. Selective text cleaning: approve only email, preserve phone & Kannada ZWJ/ZWNJ.
+  await page.getByRole("button", { name: /Choose another file/i }).click();
+  const textContent = "Email: alice@example.com\r\nPhone: +91 98765 43210\r\nಕನ್ನಡ\u200dಪಠ್ಯ\u200c\r\n";
+  await page.getByTestId("file-input").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(textContent, "utf-8"),
+  });
+  await expect(page.getByTestId("detected-type")).toHaveText("Plain text");
+  await page.getByRole("checkbox", { name: /Remove Email address/i }).check();
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS WITH WARNINGS");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("download-btn").click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("notes.clean.txt");
+  const savedPath = await download.path();
+  expect(savedPath).toBeTruthy();
+  if (savedPath) {
+    const out = readFileSync(savedPath, "utf-8");
+    expect(out).not.toContain("alice@example.com");
+    expect(out).toContain("+91 98765 43210");
+    expect(out).toContain("ಕನ್ನಡ\u200dಪಠ್ಯ\u200c");
+  }
+
+  // 2b. Verify "Clear all things" on plain text removes BOTH email and phone in one click while keeping joiners
+  await page.getByRole("button", { name: /Back to items/i }).click();
+  await page.getByTestId("clear-all-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+  const allDownloadPromise = page.waitForEvent("download");
+  await page.getByTestId("download-btn").click();
+  const allDownload = await allDownloadPromise;
+  const allPath = await allDownload.path();
+  expect(allPath).toBeTruthy();
+  if (allPath) {
+    const outAll = readFileSync(allPath, "utf-8");
+    expect(outAll).not.toContain("alice@example.com");
+    expect(outAll).not.toContain("+91 98765 43210");
+    expect(outAll).toContain("ಕನ್ನಡ\u200dಪಠ್ಯ\u200c");
+  }
+
+  // 3. Keyboard navigation & wavy Day/Night toggle button check
+  const themeBtn = page.getByRole("button", { name: /Switch to (night|day) mode/i });
+  const beforePressed = await themeBtn.getAttribute("aria-pressed");
+  await themeBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(themeBtn).toHaveAttribute("aria-pressed", beforePressed === "true" ? "false" : "true");
+  const docsTab = page.locator("header").getByRole("button", { name: /^Guides & Docs$/i });
+  await docsTab.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+
+  expect(networkRequests).toEqual([]);
+});
+
+test("supports offline specimens, local HTML scraper, signature reference, engine docs and guides with zero network traffic", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
+  await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
+  await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
+
+  const networkRequests: string[] = [];
+  page.on("request", (req) => {
+    if (!req.url().startsWith("blob:")) networkRequests.push(`${req.method()} ${req.url()}`);
+  });
+  await context.setOffline(true);
+
+  // 1. Offline specimen button: planted PNG runs through real Rust/Wasm engine
+  await page.getByRole("button", { name: /X-Ray & clean/i }).click();
+  await expect(page.getByTestId("detected-type")).toHaveText("PNG image");
+  await expect(page.locator(".findings-list")).toContainText("TEST_AUTHOR");
+  await page.getByTestId("clean-btn").click();
+  await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
+
+  // 2. Local HTML Scraper (zero fetches)
+  await page.locator("header").getByRole("button", { name: /^Scraper$/i }).click();
+  await page.getByRole("button", { name: /Load sample page/i }).click();
+  await expect(page.getByRole("heading", { name: /How this page presents/i })).toBeVisible();
+  await expect(page.getByRole("complementary")).toContainText("The Quiet Return of the Printed Map — Fieldnotes Journal");
+
+  // 2b. Unified 04 Tools single-page multi-option workspace (Image, PDF, Docs, Video, Audio, Text & AI)
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+  // Verify all 6 categories live on this single page
+  const categories = await page.getByTestId("tools-category-bar").getByRole("tab").allTextContents();
+  expect(categories.map((c) => c.trim())).toEqual(["Image", "PDF", "Docs", "Video", "Audio", "Text & AI"]);
+
+  // Verify unfinished phase options honestly show "Not supported yet"
+  await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Video$/i }).click();
+  await expect(page.getByTestId("tool-not-supported-yet")).toContainText("Not supported yet");
+
+  // Switch to Text & AI right on the same page: detects AI-humanized text, cleans tells, and blocks XSS
+  await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Text & AI$/i }).click();
+  await page.getByTestId("ai-sample-humanized-btn").click();
+  await expect(page.getByTestId("ai-level-badge")).toContainText("HIGH AI SIGNALS");
+  await expect(page.getByTestId("ai-findings-list")).toContainText("Contrastive Cadence");
+  await expect(page.getByTestId("ai-findings-list")).toContainText("Humanizer Crutch");
+  await expect(page.getByTestId("ai-verdict")).toContainText("heuristic");
+
+  await page.getByTestId("ai-clean-btn").click();
+  await expect(page.getByTestId("ai-clean-result")).toBeVisible();
+  const cleanedText = await page.getByTestId("ai-cleaned-text").inputValue();
+  expect(cleanedText).not.toMatch(/^Honestly,/);
+  expect(cleanedText).not.toContain("\u202F");
+
+  // XSS safety in AI Audit: raw HTML pasted into prose renders strictly as text
+  const xssProse =
+    '<img src=x onerror="window.__aiXss=1"> Honestly, it\'s not just about code — it\'s about trust.';
+  await page.getByTestId("ai-text-input").fill(xssProse);
+  await page.getByTestId("ai-audit-btn").click();
+  await expect(page.getByTestId("ai-findings-list")).toContainText("Contrastive Cadence");
+  const aiXss = await page.evaluate(() => (window as unknown as { __aiXss?: number }).__aiXss);
+  expect(aiXss).toBeUndefined();
+
+  // 3. Dedicated 05 API page (contains ONLY project APIs, keys policy, API files & contracts)
+  await page.locator("header").getByRole("button", { name: /^API$/i }).click();
+  await expect(page.getByRole("heading", { name: /Project APIs/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /API keys & authentication/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Project API files/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Explicit Metadata Edit API/i })).toBeVisible();
+
+  // 4. Engine & CLI (strictly runtime & CLI only — no programmatic API specs) + Unified 07 Guides & Docs
+  await page.locator("header").getByRole("button", { name: /^Engine & CLI$/i }).click();
+  await expect(page.getByRole("heading", { name: /Fail-closed verification statuses/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Project API files/i })).toHaveCount(0);
+
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
+  await page.getByRole("tab", { name: /^Signatures$/i }).click();
+  await page.getByRole("searchbox", { name: /Search signatures/i }).fill("PDF");
+  await expect(page.getByRole("cell", { name: "PDF document" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Field Guides$/i }).click();
+  await page.getByRole("button", { name: /Reading magic bytes/i }).click();
+  await expect(page.getByRole("heading", { name: /Reading magic bytes & hidden tails/i })).toBeVisible();
+
+  expect(networkRequests).toEqual([]);
+});
+
+test("Fountain Placement + Wave transition handles desktop, mobile, rapid clicks, back/forward, reduced motion, and leaves zero orphan nodes or console errors", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // Home page checks: clean hero (no removed eyebrow pill), full 01-04 overview, 05 API / 06 Engine & CLI architecture, no Guides/Docs section on Home
+  await expect(page.getByText("Offline Rust/Wasm File X-Ray & Metadata Cleaner")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Everything inside MetScar/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What powers MetScar/i })).toBeVisible();
+  await expect(page.getByText("Combined Knowledge Hub")).toHaveCount(0);
+
+  // Verify all 7 desktop nav links stay on ONE horizontal line at 1280px (zero wrapping)
+  const navTops = await page
+    .locator("header nav button")
+    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(navTops.length).toBe(7);
+  expect(Math.max(...navTops) - Math.min(...navTops)).toBeLessThanOrEqual(2);
+
+  // 1. Desktop transition + rapid interruption stress test
+  await page.locator("header").getByRole("button", { name: /^Cleaner$/i }).click();
+  await page.waitForTimeout(90);
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await page.waitForTimeout(110);
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+
+  // Wait for fountain flights + ghosts + markers to finish completely
+  await page.waitForTimeout(1250);
+  const afterRapid = await page.evaluate(() => ({
+    ghosts: document.querySelectorAll(".fountain-ghost").length,
+    agents: document.querySelectorAll(".fountain-agent").length,
+    rings: document.querySelectorAll(".fountain-ring").length,
+    pending: document.querySelectorAll("[data-fountain-pending]").length,
+    stuckHidden: Array.from(document.querySelectorAll<HTMLElement>("[data-fountain-item]")).filter(
+      (el) => el.getBoundingClientRect().top < window.innerHeight && parseFloat(getComputedStyle(el).opacity) < 0.99,
+    ).length,
+    leftoverTransform: Array.from(document.querySelectorAll<HTMLElement>("[data-fountain-item]")).filter(
+      (el) => el.style.transform !== "",
+    ).length,
+  }));
+  expect(afterRapid).toEqual({
+    ghosts: 0,
+    agents: 0,
+    rings: 0,
+    pending: 0,
+    stuckHidden: 0,
+    leftoverTransform: 0,
+  });
+
+  // 2. Clicking current page does nothing
+  await page.locator("header").getByRole("button", { name: /^Guides & Docs$/i }).click();
+  await page.waitForTimeout(80);
+  expect(await page.locator(".fountain-ghost, .fountain-agent").count()).toBe(0);
+
+  // 3. Browser back/forward works smoothly
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+
+  // 4. Mobile width (390x844): mobile menu navigation with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /Open menu/i }).click();
+  await page.getByRole("dialog", { name: /Site menu/i }).getByRole("button", { name: /Tools/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+  await page.waitForTimeout(1100);
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(mobileOverflow).toBe(false);
+
+  // 5. Reduced motion: simple fade with zero ghosts/agents
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: /Open menu/i }).click();
+  await page.getByRole("dialog", { name: /Site menu/i }).getByRole("button", { name: /Guides & Docs/i }).click();
+  await expect(page.getByRole("heading", { name: /Guides & Docs/i })).toBeVisible();
+  expect(await page.locator(".fountain-ghost, .fountain-agent, .fountain-ring").count()).toBe(0);
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test("Day / Night wavy ripple toggle works across pages, desktop & mobile, rapid clicking, and reduced motion with zero stuck rings or console errors", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.goto("/");
+  await expect(page.locator("footer")).toContainText("Engine v0.1.0");
+
+  // 1. Default theme is day; toggle sits at top-right corner
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+  const toggle = page.getByRole("button", { name: "Switch to night mode" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const toggleBox = await toggle.boundingBox();
+  expect(toggleBox).toBeTruthy();
+  if (toggleBox) {
+    expect(toggleBox.x + toggleBox.width).toBeGreaterThan(1180);
+    expect(toggleBox.y).toBeLessThan(60);
+  }
+
+  // 2. Day -> Night reversal ripple ("retreat": bottom-left back into top-right) completes cleanly
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await expect(page.locator("html")).toHaveAttribute("data-theme-rippling", "retreat");
+  await expect(page.getByRole("button", { name: "Switch to day mode" })).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(1300);
+  const afterNight = await page.evaluate(() => ({
+    rings: document.querySelectorAll(".theme-ripple-rings").length,
+    fallbacks: document.querySelectorAll(".theme-ripple-fallback").length,
+    ripplingAttr: document.documentElement.dataset.themeRippling ?? null,
+  }));
+  expect(afterNight).toEqual({ rings: 0, fallbacks: 0, ripplingAttr: null });
+
+  // 2b. Night -> Day fountain ripple ("expand": top-right out to bottom-left) completes cleanly
+  //     and ::view-transition-old(root) must NOT inherit a leftover clip-path from the previous retreat!
+  await page.getByRole("button", { name: "Switch to day mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+  await expect(page.locator("html")).toHaveAttribute("data-theme-rippling", "expand");
+  await page.waitForTimeout(120);
+  const oldClipMidExpand = await page.evaluate(
+    () => getComputedStyle(document.documentElement, "::view-transition-old(root)").clipPath,
+  );
+  expect(oldClipMidExpand).toBe("none");
+  await page.waitForTimeout(1250);
+  const afterDay = await page.evaluate(() => ({
+    rings: document.querySelectorAll(".theme-ripple-rings").length,
+    fallbacks: document.querySelectorAll(".theme-ripple-fallback").length,
+    ripplingAttr: document.documentElement.dataset.themeRippling ?? null,
+    staleVtAnims: document.documentElement
+      .getAnimations()
+      .filter((a) => (a.effect as KeyframeEffect | null)?.pseudoElement?.startsWith("::view-transition")).length,
+  }));
+  expect(afterDay).toEqual({ rings: 0, fallbacks: 0, ripplingAttr: null, staleVtAnims: 0 });
+
+  await page.getByRole("button", { name: "Switch to night mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await page.waitForTimeout(1300);
+
+  // 3. Night theme persists across page navigation (Tools & API pages)
+  await page.locator("header").getByRole("button", { name: /^Tools$/i }).click();
+  await expect(page.getByRole("heading", { name: /All tools, one desk/i })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await page.locator("header").getByRole("button", { name: /^API$/i }).click();
+  await expect(page.getByRole("heading", { name: /Project APIs/i })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+
+  // 4. Rapid clicking mid-ripple retargets cleanly with zero stuck elements
+  const toggleAny = page.getByRole("button", { name: /Switch to (night|day) mode/i });
+  await toggleAny.click(); // -> day
+  await page.waitForTimeout(140);
+  await toggleAny.click(); // -> night
+  await page.waitForTimeout(160);
+  await toggleAny.click(); // -> day
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+  await page.waitForTimeout(1300);
+  expect(await page.locator(".theme-ripple-rings, .theme-ripple-fallback").count()).toBe(0);
+
+  // 5. Mobile width (390x844): toggle stays in top-right corner with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBox = await toggleAny.boundingBox();
+  expect(mobileBox).toBeTruthy();
+  if (mobileBox) {
+    expect(mobileBox.x + mobileBox.width).toBeGreaterThan(340);
+    expect(mobileBox.x + mobileBox.width).toBeLessThanOrEqual(390);
+  }
+  await toggleAny.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await page.waitForTimeout(1250);
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(mobileOverflow).toBe(false);
+  expect(await page.locator(".theme-ripple-rings, .theme-ripple-fallback").count()).toBe(0);
+
+  // 6. Reduced motion: clean fade/swap without wavy SVG rings
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await toggleAny.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+  await page.waitForTimeout(260);
+  expect(await page.locator(".theme-ripple-rings, .theme-ripple-fallback").count()).toBe(0);
+
+  expect(consoleErrors).toEqual([]);
+});

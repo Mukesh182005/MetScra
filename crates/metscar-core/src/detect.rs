@@ -1,0 +1,279 @@
+//! Work out the real file type from the bytes. The file name is only used to
+//! warn when the extension does not match the content.
+
+use std::io::Cursor;
+
+use crate::limits::{MAX_FILE_BYTES, MAX_ZIP_ENTRIES, PDF_HEADER_SEARCH};
+use crate::model::FileType;
+
+const JPEG_MAGIC: &[u8] = &[0xFF, 0xD8, 0xFF];
+const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+const PDF_MAGIC: &[u8] = b"%PDF-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectError {
+    Empty,
+    TooLarge { size: u64 },
+    Unsupported(String),
+}
+
+impl std::fmt::Display for DetectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DetectError::Empty => write!(f, "The file is empty."),
+            DetectError::TooLarge { size } => write!(
+                f,
+                "The file is {:.1} MB. MetScar accepts files up to {} MB.",
+                *size as f64 / 1_048_576.0,
+                MAX_FILE_BYTES / 1_048_576
+            ),
+            DetectError::Unsupported(why) => write!(f, "Unsupported file: {why}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detection {
+    pub file_type: FileType,
+    pub warnings: Vec<String>,
+}
+
+/// Text encodings MetScar can read and write back unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+}
+
+pub fn detect(bytes: &[u8], file_name: &str) -> Result<Detection, DetectError> {
+    let size = bytes.len() as u64;
+    if size == 0 {
+        return Err(DetectError::Empty);
+    }
+    if size > MAX_FILE_BYTES {
+        return Err(DetectError::TooLarge { size });
+    }
+
+    let file_type = sniff(bytes)?;
+    let mut warnings = Vec::new();
+    if let Some(expected) = type_from_extension(file_name) {
+        if expected != file_type {
+            warnings.push(format!(
+                "The name says {} but the content is a {}. MetScar trusts the content.",
+                expected.label(),
+                file_type.label()
+            ));
+        }
+    }
+    Ok(Detection { file_type, warnings })
+}
+
+fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
+    if bytes.starts_with(JPEG_MAGIC) {
+        return Ok(FileType::Jpeg);
+    }
+    if bytes.starts_with(PNG_MAGIC) {
+        return Ok(FileType::Png);
+    }
+    let head = bytes.get(..bytes.len().min(PDF_HEADER_SEARCH)).unwrap_or(bytes);
+    if find(head, PDF_MAGIC).is_some() {
+        return Ok(FileType::Pdf);
+    }
+    if bytes.starts_with(ZIP_MAGIC) {
+        return if is_docx(bytes)? {
+            Ok(FileType::Docx)
+        } else {
+            Err(DetectError::Unsupported(
+                "this is a ZIP archive but not a Word (DOCX) document.".into(),
+            ))
+        };
+    }
+    if text_encoding(bytes).is_some() {
+        return Ok(FileType::Text);
+    }
+    Err(DetectError::Unsupported(
+        "the content does not match JPEG, PNG, PDF, DOCX or text.".into(),
+    ))
+}
+
+/// A DOCX is a zip that contains both `[Content_Types].xml` and `word/document.xml`.
+fn is_docx(bytes: &[u8]) -> Result<bool, DetectError> {
+    let archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| DetectError::Unsupported(format!("the ZIP structure is broken ({e}).")))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(DetectError::Unsupported(format!(
+            "the archive has more than {MAX_ZIP_ENTRIES} entries."
+        )));
+    }
+    let mut has_types = false;
+    let mut has_document = false;
+    for name in archive.file_names() {
+        let name = name.map_err(|e| {
+            DetectError::Unsupported(format!("the ZIP has an unreadable entry name ({e})."))
+        })?;
+        match name.as_ref() {
+            "[Content_Types].xml" => has_types = true,
+            "word/document.xml" => has_document = true,
+            _ => {}
+        }
+    }
+    Ok(has_types && has_document)
+}
+
+/// Returns the encoding if the bytes are text MetScar can round-trip.
+pub fn text_encoding(bytes: &[u8]) -> Option<TextEncoding> {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return valid_utf8_text(rest).then_some(TextEncoding::Utf8Bom);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return valid_utf16(rest, true).then_some(TextEncoding::Utf16Le);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return valid_utf16(rest, false).then_some(TextEncoding::Utf16Be);
+    }
+    valid_utf8_text(bytes).then_some(TextEncoding::Utf8)
+}
+
+fn valid_utf8_text(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => !s.chars().any(is_binary_control),
+        Err(_) => false,
+    }
+}
+
+fn valid_utf16(bytes: &[u8], little_endian: bool) -> bool {
+    let (pairs, rem) = bytes.as_chunks::<2>();
+    if !rem.is_empty() {
+        return false;
+    }
+    let units = pairs.iter().map(|&[a, b]| {
+        if little_endian {
+            u16::from_le_bytes([a, b])
+        } else {
+            u16::from_be_bytes([a, b])
+        }
+    });
+    let mut ok = true;
+    for c in char::decode_utf16(units) {
+        match c {
+            Ok(ch) if !is_binary_control(ch) => {}
+            _ => {
+                ok = false;
+                break;
+            }
+        }
+    }
+    ok
+}
+
+/// NUL and other C0 controls (except tab, LF, CR, form feed) mean "binary".
+fn is_binary_control(c: char) -> bool {
+    (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r' | '\x0C')
+}
+
+fn type_from_extension(file_name: &str) -> Option<FileType> {
+    let ext = file_name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" => Some(FileType::Jpeg),
+        "png" => Some(FileType::Png),
+        "pdf" => Some(FileType::Pdf),
+        "docx" => Some(FileType::Docx),
+        "txt" | "text" | "md" | "csv" | "log" => Some(FileType::Text),
+        _ => None,
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn docx_bytes(with_document: bool) -> Vec<u8> {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("[Content_Types].xml", opts).ok();
+            z.write_all(b"<Types/>").ok();
+            if with_document {
+                z.start_file("word/document.xml", opts).ok();
+                z.write_all(b"<w:document/>").ok();
+            }
+            z.finish().ok();
+        }
+        buf.into_inner()
+    }
+
+    fn kind(bytes: &[u8], name: &str) -> Result<FileType, DetectError> {
+        detect(bytes, name).map(|d| d.file_type)
+    }
+
+    #[test]
+    fn detects_each_supported_type() {
+        assert_eq!(kind(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], "a.jpg"), Ok(FileType::Jpeg));
+        assert_eq!(kind(PNG_MAGIC, "a.png"), Ok(FileType::Png));
+        assert_eq!(kind(b"%PDF-1.7\n", "a.pdf"), Ok(FileType::Pdf));
+        assert_eq!(kind(&docx_bytes(true), "a.docx"), Ok(FileType::Docx));
+        assert_eq!(kind("hello ಕನ್ನಡ\r\n".as_bytes(), "a.txt"), Ok(FileType::Text));
+    }
+
+    #[test]
+    fn pdf_header_may_follow_junk_bytes() {
+        let mut b = vec![b' '; 100];
+        b.extend_from_slice(b"%PDF-1.4");
+        assert_eq!(kind(&b, "x.pdf"), Ok(FileType::Pdf));
+    }
+
+    #[test]
+    fn renamed_file_is_detected_by_content_and_warned() {
+        let d = detect(b"%PDF-1.7\n", "photo.jpg");
+        let d = d.as_ref().map_err(|e| e.to_string());
+        assert_eq!(d.map(|d| d.file_type), Ok(FileType::Pdf));
+        let warned = detect(b"%PDF-1.7\n", "photo.jpg").map(|d| d.warnings.len());
+        assert_eq!(warned, Ok(1));
+    }
+
+    #[test]
+    fn matching_extension_gives_no_warning() {
+        assert_eq!(detect(b"%PDF-1.7", "doc.PDF").map(|d| d.warnings.len()), Ok(0));
+    }
+
+    #[test]
+    fn plain_zip_is_not_docx() {
+        assert!(matches!(kind(&docx_bytes(false), "a.docx"), Err(DetectError::Unsupported(_))));
+    }
+
+    #[test]
+    fn broken_zip_is_unsupported_not_a_panic() {
+        assert!(matches!(kind(b"PK\x03\x04garbage", "a.docx"), Err(DetectError::Unsupported(_))));
+    }
+
+    #[test]
+    fn empty_and_oversized_are_rejected() {
+        assert_eq!(kind(b"", "a.txt"), Err(DetectError::Empty));
+        let big = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
+        assert!(matches!(kind(&big, "a.txt"), Err(DetectError::TooLarge { .. })));
+    }
+
+    #[test]
+    fn binary_is_unsupported() {
+        assert!(matches!(kind(&[0, 1, 2, 3, 0xFE], "a.bin"), Err(DetectError::Unsupported(_))));
+        assert!(matches!(kind(b"abc\0def", "a.txt"), Err(DetectError::Unsupported(_))));
+    }
+
+    #[test]
+    fn text_encodings() {
+        assert_eq!(text_encoding(b"\xEF\xBB\xBFhi"), Some(TextEncoding::Utf8Bom));
+        assert_eq!(text_encoding(b"\xFF\xFEh\0i\0"), Some(TextEncoding::Utf16Le));
+        assert_eq!(text_encoding(b"\xFE\xFF\0h\0i"), Some(TextEncoding::Utf16Be));
+        assert_eq!(text_encoding(b"\xFF\xFEh"), None); // odd length
+        assert_eq!(text_encoding(&[0xC3, 0x28]), None); // invalid UTF-8
+    }
+}

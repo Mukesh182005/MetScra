@@ -1,0 +1,26 @@
+# Rust
+/target/
+# Node
+node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+*.tsbuildinfo
+# wasm-pack output (rebuilt by `npm run wasm`)
+web/src/wasm/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+verify/out/
+# Personal files: never commit real photos or documents
+private/
+*.clean.*
+*.edited.*
+*.sanitized.*
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

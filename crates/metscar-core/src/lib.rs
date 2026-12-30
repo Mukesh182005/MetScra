@@ -1,0 +1,558 @@
+//! MetScar engine.
+//!
+//! Bytes in, a report (and for `clean`, new bytes) out. This crate never
+//! touches the file system or the network, so the same code runs in the
+//! browser (through `metscar-wasm`) and in the native test CLI.
+
+#![forbid(unsafe_code)]
+
+pub mod ai_audit;
+pub mod details;
+pub mod detect;
+pub mod formats;
+pub mod limits;
+pub mod model;
+pub mod risk;
+pub mod verify;
+
+pub use ai_audit::{
+    AiAuditReport, AiCleanChange, AiCleanOptions, AiCleanOutcome, AiFinding, AiSignalLevel,
+    AiStyleMetrics,
+};
+pub use model::{
+    CleanMode, CleanOptions, ContentSection, DetailItem, FileDetails, FileType, Finding,
+    MetadataEditPatch, PdfSanitizeOptions, Report, Risk, Status, StructureAction, StructureNode,
+};
+
+/// What `clean` returns. `output` is `Some` only for PASS / PASS_WITH_WARNINGS.
+#[derive(Debug, Clone)]
+pub struct CleanOutcome {
+    pub report: Report,
+    pub output: Option<Vec<u8>>,
+}
+
+/// Look at a file and list what it reveals. Never changes anything.
+pub fn inspect(bytes: &[u8], file_name: &str) -> Report {
+    inspect_with_options(bytes, file_name, &CleanOptions::default())
+}
+
+/// Inspect a file with explicit options (e.g. `remove_joiners` for plain text).
+pub fn inspect_with_options(bytes: &[u8], file_name: &str, options: &CleanOptions) -> Report {
+    let mut report = Report::new(file_name, bytes.len() as u64);
+    report.details_before = Some(details::base_details(bytes));
+    let detection = match detect::detect(bytes, file_name) {
+        Ok(d) => d,
+        Err(e) => {
+            report.errors.push(e.to_string());
+            report.status = Some(Status::Error);
+            return report;
+        }
+    };
+    report.file_type = detection.file_type;
+    report.warnings.extend(detection.warnings);
+
+    match detection.file_type {
+        FileType::Jpeg => match formats::jpeg::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        FileType::Png => match formats::png::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        FileType::Docx => match formats::docx::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        FileType::Text => match formats::text::inspect(bytes, options.remove_joiners) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        FileType::Pdf => match formats::pdf::inspect(bytes) {
+            Ok(ins) => {
+                report.before = ins.findings;
+                report.warnings.extend(ins.warnings);
+                report.details_before = Some(ins.details);
+            }
+            Err(e) => {
+                report.errors.push(e);
+                report.status = Some(Status::Error);
+            }
+        },
+        other => {
+            report.errors.push(not_supported_yet(other));
+            report.status = Some(Status::Error);
+        }
+    }
+    report
+}
+
+/// Make a cleaned copy, re-scan it, check that nothing new was added, and decide the status.
+pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutcome {
+    let mut report = Report::new(file_name, bytes.len() as u64);
+    report.details_before = Some(details::base_details(bytes));
+    let detection = match detect::detect(bytes, file_name) {
+        Ok(d) => d,
+        Err(e) => {
+            report.errors.push(e.to_string());
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.file_type = detection.file_type;
+    report.warnings.extend(detection.warnings);
+
+    match detection.file_type {
+        FileType::Jpeg => clean_image(
+            bytes,
+            report,
+            formats::jpeg::inspect,
+            formats::jpeg::clean,
+        ),
+        FileType::Png => clean_image(
+            bytes,
+            report,
+            formats::png::inspect,
+            formats::png::clean,
+        ),
+        FileType::Docx => clean_docx(bytes, report),
+        FileType::Text => clean_text(bytes, report, options),
+        FileType::Pdf => clean_pdf(bytes, report),
+        other => {
+            report.errors.push(not_supported_yet(other));
+            let status = verify::decide_status(false, &report.errors, &[], false);
+            report.status = Some(status);
+            CleanOutcome { report, output: None }
+        }
+    }
+}
+
+fn clean_image<FInspect, FClean>(
+    bytes: &[u8],
+    mut report: Report,
+    inspect_fn: FInspect,
+    clean_fn: FClean,
+) -> CleanOutcome
+where
+    FInspect: Fn(&[u8]) -> Result<formats::jpeg::ImageInspect, String>,
+    FClean: Fn(&[u8]) -> Result<formats::jpeg::ImageClean, String>,
+{
+    let before_scan = match inspect_fn(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    let before_orientation = before_scan.orientation;
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match clean_fn(bytes) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    // Mandatory verification: parse the cleaned bytes all over again.
+    let after_scan = match inspect_fn(&cleaned.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+
+    if let Err(e) = verify::check_no_added_metadata(
+        &report.before,
+        before_orientation,
+        &after_scan.findings,
+        after_scan.orientation,
+    ) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn clean_docx(bytes: &[u8], mut report: Report) -> CleanOutcome {
+    let before_scan = match formats::docx::inspect(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match formats::docx::clean(bytes) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    // Mandatory verification: parse the cleaned DOCX from scratch.
+    let after_scan = match formats::docx::inspect(&cleaned.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+
+    if let Err(e) = verify::check_no_added_document_metadata(&report.before, &after_scan.findings) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn clean_text(bytes: &[u8], mut report: Report, options: &CleanOptions) -> CleanOutcome {
+    let before_scan = match formats::text::inspect(bytes, options.remove_joiners) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match formats::text::clean(bytes, options) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    // Mandatory verification: re-scan the cleaned text bytes from scratch.
+    let mut after_scan = match formats::text::inspect(&cleaned.bytes, options.remove_joiners) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+
+    // Account for findings the user intentionally left unticked vs approved removals.
+    let approved: std::collections::HashSet<&str> =
+        options.approved_ids.iter().map(String::as_str).collect();
+    let mut unapproved_counts: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    for b in &report.before {
+        if !approved.contains(b.id.as_str()) {
+            *unapproved_counts
+                .entry((b.field.clone(), b.value.clone()))
+                .or_insert(0) += 1;
+        }
+    }
+
+    for f in &mut after_scan.findings {
+        let key = (f.field.clone(), f.value.clone());
+        if let Some(cnt) = unapproved_counts.get_mut(&key) {
+            if *cnt > 0 {
+                *cnt -= 1;
+                f.removable = false;
+                f.explanation = format!("{} Kept because you did not select it for removal.", f.explanation);
+            }
+        }
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
+    let before_scan = match formats::pdf::inspect(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match formats::pdf::clean(bytes) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    // Mandatory verification: parse the rewritten PDF from scratch.
+    let after_scan = match formats::pdf::inspect(&cleaned.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome { report, output: None };
+        }
+    };
+
+    if let Err(e) = verify::check_no_added_document_metadata(&report.before, &after_scan.findings) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+/// Explicitly edit metadata fields into a brand-new copy (`name.edited.<ext>`),
+/// then re-parse from scratch to verify the edited container is valid.
+/// Never touches the input bytes and stays strictly separated from `clean()`.
+pub fn edit(bytes: &[u8], file_name: &str, _patch: &MetadataEditPatch) -> CleanOutcome {
+    let mut report = Report::new(file_name, bytes.len() as u64);
+    report.details_before = Some(details::base_details(bytes));
+    let detection = match detect::detect(bytes, file_name) {
+        Ok(d) => d,
+        Err(e) => {
+            report.errors.push(e.to_string());
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.file_type = detection.file_type;
+    report.warnings.extend(detection.warnings);
+
+    // Format-specific lossless editors are enabled cleanly in Phases B–E.
+    report.errors.push(format!(
+        "Metadata editing for {} files is not supported yet.",
+        detection.file_type.label()
+    ));
+    report.status = Some(Status::Error);
+    CleanOutcome {
+        report,
+        output: None,
+    }
+}
+
+/// `photo.JPG` + Jpeg -> `photo.clean.jpg`
+pub fn clean_file_name(file_name: &str, file_type: FileType) -> String {
+    suffixed_file_name(file_name, file_type, "clean")
+}
+
+/// `report.pdf` + Pdf -> `report.sanitized.pdf`
+pub fn sanitized_file_name(file_name: &str, file_type: FileType) -> String {
+    suffixed_file_name(file_name, file_type, "sanitized")
+}
+
+/// `photo.JPG` + Jpeg -> `photo.edited.jpg`
+pub fn edited_file_name(file_name: &str, file_type: FileType) -> String {
+    suffixed_file_name(file_name, file_type, "edited")
+}
+
+/// Select the clean/sanitize output filename for the given `CleanMode`.
+pub fn output_file_name(file_name: &str, file_type: FileType, mode: CleanMode) -> String {
+    match mode {
+        CleanMode::PdfSanitize => sanitized_file_name(file_name, file_type),
+        CleanMode::AllMetadata | CleanMode::ExifOnly | CleanMode::AiMetadataOnly => {
+            clean_file_name(file_name, file_type)
+        }
+    }
+}
+
+fn suffixed_file_name(file_name: &str, file_type: FileType, tag: &str) -> String {
+    let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let stem = match base.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => base,
+    };
+    let stem = if stem.is_empty() { "file" } else { stem };
+    format!("{stem}.{tag}.{}", file_type.extension())
+}
+
+fn not_supported_yet(t: FileType) -> String {
+    format!("{} files are not supported yet.", t.label())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_types_report_error_not_pass() {
+        let r = inspect(&[0x00, 0x01, 0x02, 0x03], "a.bin");
+        assert_eq!(r.file_type, FileType::Unknown);
+        assert_eq!(r.status, Some(Status::Error));
+    }
+
+    #[test]
+    fn clean_never_returns_output_on_error() {
+        let out = clean(&[0x00, 0x01, 0x02, 0x03], "a.bin", &CleanOptions::default());
+        assert_eq!(out.report.status, Some(Status::Error));
+        assert!(out.output.is_none());
+
+        // Truncated JPEG header -> ERROR and no output bytes.
+        let bad_jpg = clean(&[0xFF, 0xD8, 0xFF, 0xE0], "bad.jpg", &CleanOptions::default());
+        assert_eq!(bad_jpg.report.status, Some(Status::Error));
+        assert!(bad_jpg.output.is_none());
+    }
+
+    #[test]
+    fn empty_file_is_error() {
+        let r = inspect(b"", "a.txt");
+        assert_eq!(r.status, Some(Status::Error));
+        assert_eq!(r.file_type, FileType::Unknown);
+    }
+
+    #[test]
+    fn clean_names() {
+        assert_eq!(clean_file_name("photo.JPG", FileType::Jpeg), "photo.clean.jpg");
+        assert_eq!(clean_file_name("my report.v2.pdf", FileType::Pdf), "my report.v2.clean.pdf");
+        assert_eq!(clean_file_name("noext", FileType::Text), "noext.clean.txt");
+        assert_eq!(clean_file_name(r"C:\x\.bashrc", FileType::Text), ".bashrc.clean.txt");
+        assert_eq!(clean_file_name("", FileType::Png), "file.clean.png");
+        assert_eq!(edited_file_name("photo.JPG", FileType::Jpeg), "photo.edited.jpg");
+        assert_eq!(sanitized_file_name("report.pdf", FileType::Pdf), "report.sanitized.pdf");
+        assert_eq!(
+            output_file_name("report.pdf", FileType::Pdf, CleanMode::PdfSanitize),
+            "report.sanitized.pdf"
+        );
+    }
+
+    #[test]
+    fn edit_fails_closed_for_unimplemented_formats() {
+        let res = edit(b"hello world", "notes.txt", &MetadataEditPatch::default());
+        assert_eq!(res.report.status, Some(Status::Error));
+        assert!(res.output.is_none());
+    }
+
+    #[test]
+    fn clean_options_json_stays_backward_compatible() {
+        let legacy: Result<CleanOptions, _> =
+            serde_json::from_str(r#"{"approved_ids":["f-0"],"remove_joiners":false}"#);
+        assert!(legacy.is_ok());
+        if let Ok(opts) = legacy {
+            assert_eq!(opts.mode, CleanMode::AllMetadata);
+            assert!(opts.pdf_sanitize.strip_javascript);
+        }
+    }
+
+    #[test]
+    fn report_json_shape() {
+        let r = inspect(b"", "a.txt");
+        let json = serde_json::to_string(&r).unwrap_or_default();
+        assert!(json.contains("\"status\":\"ERROR\""));
+        assert!(json.contains("\"file_type\":\"unknown\""));
+    }
+}

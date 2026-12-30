@@ -1,0 +1,19 @@
+[package]
+name = "metscar-wasm"
+description = "Browser bridge for the MetScar engine (wasm-bindgen)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+console_error_panic_hook = "0.1.7"
+metscar-core = { path = "../metscar-core" }
+serde_json = "1.0.157"
+wasm-bindgen = "0.2.131"
