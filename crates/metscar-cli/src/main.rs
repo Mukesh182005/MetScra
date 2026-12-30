@@ -23,7 +23,7 @@ use metscar_core::{
     Status,
 };
 
-const USAGE: &str = "usage:\n  metscar-cli inspect FILE [--remove-joiners] [--json]\n  metscar-cli clean FILE [--out DIR] [--mode all|exif|ai|pdf-sanitize] [--approve-all | --approve ID1,ID2] [--remove-joiners] [--json]\n  metscar-cli edit FILE --patch JSON [--out DIR] [--json]";
+const USAGE: &str = "MetScar CLI — offline metadata inspection, cleaning and editing\n\nusage:\n  metscar-cli --help\n  metscar-cli inspect FILE [--remove-joiners] [--json]\n  metscar-cli clean FILE [--out DIR] [--mode all|exif|ai|pdf-sanitize] [--approve-all | --approve ID1,ID2] [--remove-joiners] [--json]\n  metscar-cli edit FILE --patch JSON [--out DIR] [--json]";
 
 struct Args {
     command: String,
@@ -38,7 +38,16 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1).collect()) {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.is_empty()
+        || raw_args
+            .iter()
+            .any(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let args = match parse_args(raw_args) {
         Ok(a) => a,
         Err(msg) => {
             eprintln!("{msg}\n{USAGE}");

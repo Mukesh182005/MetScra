@@ -70,9 +70,9 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     options: [
       { id: "image-viewer", label: "Metadata Viewer", desc: "Full X-Ray of EXIF, GPS, XMP, IPTC, ICC, PNG chunks, C2PA, AI tags & hex header.", live: true },
       { id: "image-remover", label: "Metadata Remover", desc: "Strip all metadata, thumbnails, MPF & trailing bytes while keeping ICC & orientation.", live: true },
-      { id: "image-editor", label: "Metadata Editor", desc: "Explicitly edit Title, Author, Copyright, Description, Keywords & Comment into name.edited.ext.", live: false, phaseNote: "Phase B — Image Editor" },
-      { id: "image-exif", label: "EXIF Remover", desc: "Targeted EXIF/GPS/serial/thumbnail stripper keeping ICC & optional non-EXIF copyright.", live: false, phaseNote: "Phase B — EXIF Remover" },
-      { id: "image-ai", label: "AI Metadata Remover", desc: "Strip Stable Diffusion parameters, ComfyUI workflows, Midjourney/DALL-E tags, DigitalSourceType & C2PA.", live: false, phaseNote: "Phase B — AI Metadata Remover" },
+      { id: "image-editor", label: "Metadata Editor", desc: "Explicitly edit or clear Title, Author, Copyright, Description, Keywords & Comment into name.edited.ext.", live: true },
+      { id: "image-exif", label: "EXIF Remover", desc: "Targeted EXIF/GPS/serial/thumbnail stripper keeping ICC, orientation & non-EXIF chunks.", live: true },
+      { id: "image-ai", label: "AI Metadata Remover", desc: "Strip Stable Diffusion parameters, ComfyUI workflows, Midjourney/DALL-E tags, DigitalSourceType & C2PA.", live: true },
     ],
   },
   {

@@ -11,7 +11,8 @@ use crate::details::base_details;
 use crate::formats::{exif, iptc, xmp};
 use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
 use crate::model::{
-    ContentSection, DetailItem, FileDetails, Finding, Risk, StructureAction, StructureNode,
+    CleanMode, ContentSection, DetailItem, FileDetails, Finding, MetadataEditPatch, Risk,
+    StructureAction, StructureNode,
 };
 use crate::risk::{build_with_assessment, make_finding, sort_findings, Assessment};
 
@@ -55,6 +56,18 @@ pub fn inspect(bytes: &[u8]) -> Result<ImageInspect, String> {
 }
 
 pub fn clean(bytes: &[u8]) -> Result<ImageClean, String> {
+    clean_with_mode(bytes, CleanMode::AllMetadata)
+}
+
+pub fn clean_with_mode(bytes: &[u8], mode: CleanMode) -> Result<ImageClean, String> {
+    match mode {
+        CleanMode::AllMetadata | CleanMode::PdfSanitize => clean_all(bytes),
+        CleanMode::ExifOnly => clean_exif_only(bytes),
+        CleanMode::AiMetadataOnly => clean_ai_metadata_only(bytes),
+    }
+}
+
+fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
     let parsed = walk_jpeg(bytes)?;
     let (ins, saw_c2pa) = analyze(bytes, &parsed, true)?;
 
@@ -127,6 +140,394 @@ pub fn clean(bytes: &[u8]) -> Result<ImageClean, String> {
         warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
     }
     Ok(ImageClean { bytes: out, warnings })
+}
+
+/// Targeted EXIF Remover: strips EXIF APP1 (GPS, camera/serial/MakerNotes/IFD1 thumbnail),
+/// APP0 JFIF/JFXX thumbnails and APP2 MPF previews while keeping Orientation, ICC, XMP, IPTC, COM.
+fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
+    let parsed = walk_jpeg(bytes)?;
+    let (ins, _) = analyze(bytes, &parsed, true)?;
+
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&[0xFF, 0xD8]);
+
+    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let mut inserted_exif = false;
+
+    for piece in &parsed.pieces {
+        match piece {
+            Piece::Standalone { marker, .. } => out.extend_from_slice(&[0xFF, *marker]),
+            Piece::Scan { header, data, .. } => {
+                write_segment(&mut out, 0xDA, header)?;
+                out.extend_from_slice(data);
+            }
+            Piece::Segment { marker, payload, .. } => match *marker {
+                0xE0 if payload.starts_with(JFIF_HEADER) && payload.len() >= 14 => {
+                    let Some(head12) = payload.get(..12) else {
+                        return Err("Truncated JFIF header.".into());
+                    };
+                    let mut stripped = [0_u8; 14];
+                    if let Some(dst) = stripped.get_mut(..12) {
+                        dst.copy_from_slice(head12);
+                    }
+                    write_segment(&mut out, 0xE0, &stripped)?;
+                }
+                0xE0 if payload.starts_with(JFXX_HEADER) => {}
+                0xE1 if payload.starts_with(EXIF_HEADER) => {
+                    if !inserted_exif {
+                        if let Some(tiff) = &min_exif {
+                            write_exif_app1(&mut out, tiff);
+                        }
+                        inserted_exif = true;
+                    }
+                }
+                0xE2 if payload.starts_with(MPF_HEADER) => {}
+                other => write_segment(&mut out, other, payload)?,
+            },
+        }
+    }
+
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    Ok(ImageClean {
+        bytes: out,
+        warnings: Vec::new(),
+    })
+}
+
+/// Targeted AI Metadata Remover: removes C2PA JUMBF manifests, AI-provenance XMP packets,
+/// AI-generator COM comments (Stable Diffusion / ComfyUI / Midjourney / DALL-E), and EXIF
+/// blocks carrying AI prompts (rebuilding minimal Orientation if stripped).
+fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
+    let parsed = walk_jpeg(bytes)?;
+    let (ins, saw_c2pa) = analyze(bytes, &parsed, true)?;
+
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&[0xFF, 0xD8]);
+
+    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let mut inserted_exif = false;
+    let mut stripped_ai_exif = false;
+    let mut stripped_any_ai = saw_c2pa;
+
+    for piece in &parsed.pieces {
+        match piece {
+            Piece::Standalone { marker, .. } => out.extend_from_slice(&[0xFF, *marker]),
+            Piece::Scan { header, data, .. } => {
+                write_segment(&mut out, 0xDA, header)?;
+                out.extend_from_slice(data);
+            }
+            Piece::Segment { marker, payload, .. } => match *marker {
+                0xEB if looks_like_c2pa_or_jumbf(payload) => {
+                    stripped_any_ai = true;
+                }
+                0xE1 if payload.starts_with(XMP_HEADER) => {
+                    let xml = payload.strip_prefix(XMP_HEADER).unwrap_or(&[]);
+                    if xmp::contains_ai_provenance(xml) {
+                        stripped_any_ai = true;
+                    } else {
+                        write_segment(&mut out, 0xE1, payload)?;
+                    }
+                }
+                0xE1 if payload.starts_with(EXT_XMP_HEADER) => {
+                    let body = payload.get(EXT_XMP_HEADER.len() + 40..).unwrap_or(&[]);
+                    if xmp::contains_ai_provenance(body) {
+                        stripped_any_ai = true;
+                    } else {
+                        write_segment(&mut out, 0xE1, payload)?;
+                    }
+                }
+                0xE1 if payload.starts_with(EXIF_HEADER) => {
+                    let tiff = payload.strip_prefix(EXIF_HEADER).unwrap_or(&[]);
+                    let scan = exif::parse_tiff_exif(tiff, "JPEG APP1 (EXIF)", 0)?;
+                    let has_ai = scan.findings.iter().any(|f| {
+                        f.category == "AI Provenance"
+                            || f.category == "Provenance"
+                            || looks_like_ai_text(&f.value)
+                    });
+                    if has_ai {
+                        stripped_any_ai = true;
+                        stripped_ai_exif = true;
+                        if !inserted_exif {
+                            if let Some(orient_tiff) = &min_exif {
+                                write_exif_app1(&mut out, orient_tiff);
+                            }
+                            inserted_exif = true;
+                        }
+                    } else {
+                        write_segment(&mut out, 0xE1, payload)?;
+                    }
+                }
+                0xFE if looks_like_ai_text(&decode_text_lossy(payload)) => {
+                    stripped_any_ai = true;
+                }
+                other => write_segment(&mut out, other, payload)?,
+            },
+        }
+    }
+
+    out.extend_from_slice(&[0xFF, 0xD9]);
+
+    let mut warnings = Vec::new();
+    if saw_c2pa {
+        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+    }
+    if stripped_ai_exif {
+        warnings.push(
+            "An EXIF block containing AI generation metadata was replaced with orientation-only EXIF."
+                .into(),
+        );
+    }
+    if stripped_any_ai {
+        warnings.push(
+            "Metadata removal cannot strip pixel-level watermarks (such as SynthID or invisible frequency watermarks)."
+                .into(),
+        );
+    }
+    Ok(ImageClean { bytes: out, warnings })
+}
+
+/// Lossless opt-in JPEG metadata editor. Keeps entropy scan data, quantization/Huffman tables,
+/// ICC profile, and Orientation intact while writing ONLY requested user fields.
+pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, String> {
+    let parsed = walk_jpeg(bytes)?;
+    let (ins, saw_c2pa) = analyze(bytes, &parsed, true)?;
+
+    let get_field = |k: &str| -> Option<String> {
+        patch
+            .fields
+            .get(k)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    let field_explicitly_touched = |k: &str| -> bool { patch.fields.contains_key(k) };
+
+    let mut ifd0 = exif::ExifIfd0Edit {
+        orientation: ins.orientation,
+        ..exif::ExifIfd0Edit::default()
+    };
+    let mut xmp_fields = xmp::XmpEditFields::default();
+    let mut comment_out: Option<String> = None;
+
+    // When strip_other_tags == false, carry over existing editable values for untouched fields
+    // so clearing one chosen field (T21) or adding one tag (T22) leaves untouched tags intact.
+    if !patch.strip_other_tags {
+        for f in &ins.findings {
+            match f.field.as_str() {
+                "Artist" if !field_explicitly_touched("author") && ifd0.artist.is_none() => {
+                    ifd0.artist = Some(f.value.clone());
+                }
+                "Copyright" if !field_explicitly_touched("copyright") && ifd0.copyright.is_none() => {
+                    ifd0.copyright = Some(f.value.clone());
+                }
+                "ImageDescription" if !field_explicitly_touched("description") && ifd0.image_description.is_none() => {
+                    ifd0.image_description = Some(f.value.clone());
+                }
+                "Software" if !field_explicitly_touched("software") && ifd0.software.is_none() => {
+                    ifd0.software = Some(f.value.clone());
+                }
+                "DateTime" if !field_explicitly_touched("datetime") && ifd0.date_time.is_none() => {
+                    ifd0.date_time = Some(f.value.clone());
+                }
+                "Comment" if !field_explicitly_touched("comment") && comment_out.is_none() => {
+                    comment_out = Some(f.value.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Apply explicit user patch values (empty string clears a carried-over field)
+    let title = get_field("title");
+    let author = get_field("author");
+    let copyright = get_field("copyright");
+    let description = get_field("description");
+    let software = get_field("software");
+    let datetime = get_field("datetime");
+    let keywords_raw = get_field("keywords");
+    let comment_patch = get_field("comment");
+
+    if field_explicitly_touched("author") {
+        ifd0.artist = author.clone();
+    }
+    if field_explicitly_touched("copyright") {
+        ifd0.copyright = copyright.clone();
+    }
+    if field_explicitly_touched("description") {
+        ifd0.image_description = description.clone();
+    }
+    if field_explicitly_touched("software") {
+        ifd0.software = software.clone();
+    }
+    if field_explicitly_touched("datetime") {
+        ifd0.date_time = datetime.clone();
+    }
+    if field_explicitly_touched("comment") {
+        comment_out = comment_patch;
+    }
+
+    // Emit XMP packet ONLY when needed (title, keywords, custom fields, or non-ASCII UTF-8 values)
+    // so adding a single ASCII Author tag adds ONLY that EXIF Artist tag with zero extra bloat!
+    let needs_xmp = title.is_some()
+        || keywords_raw.is_some()
+        || patch.custom_fields.values().any(|v| !v.trim().is_empty())
+        || [&author, &copyright, &description, &software, &datetime]
+            .iter()
+            .any(|v| v.as_deref().is_some_and(|s| !s.is_ascii()));
+
+    if needs_xmp {
+        xmp_fields.title = title;
+        xmp_fields.author = author;
+        xmp_fields.copyright = copyright;
+        xmp_fields.description = description;
+        xmp_fields.software = software;
+        xmp_fields.create_date = datetime;
+        if let Some(kw) = keywords_raw {
+            xmp_fields.keywords = kw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        for (k, v) in &patch.custom_fields {
+            if !v.trim().is_empty() {
+                xmp_fields.custom.push((k.clone(), v.trim().to_owned()));
+            }
+        }
+    }
+
+    let built_exif = exif::build_ifd0_tiff(&ifd0)?;
+    let built_xmp = xmp::build_xmp_packet(&xmp_fields);
+
+    let replace_exif = patch.strip_other_tags
+        || field_explicitly_touched("author")
+        || field_explicitly_touched("copyright")
+        || field_explicitly_touched("description")
+        || field_explicitly_touched("software")
+        || field_explicitly_touched("datetime");
+    let replace_xmp = patch.strip_other_tags
+        || needs_xmp
+        || field_explicitly_touched("title")
+        || field_explicitly_touched("keywords")
+        || !patch.custom_fields.is_empty();
+    let replace_com = patch.strip_other_tags || field_explicitly_touched("comment");
+
+    let mut out = Vec::with_capacity(bytes.len() + 1024);
+    out.extend_from_slice(&[0xFF, 0xD8]);
+
+    let first_is_jfif = matches!(
+        parsed.pieces.first(),
+        Some(Piece::Segment { marker: 0xE0, payload, .. })
+            if payload.starts_with(JFIF_HEADER) && payload.len() >= 14
+    );
+
+    let emit_edited_headers = |out: &mut Vec<u8>| -> Result<(), String> {
+        if replace_exif {
+            if let Some(tiff) = &built_exif {
+                write_exif_app1_slice(out, tiff)?;
+            }
+        }
+        if replace_xmp {
+            if let Some(pkt) = &built_xmp {
+                let mut payload = Vec::with_capacity(XMP_HEADER.len() + pkt.len());
+                payload.extend_from_slice(XMP_HEADER);
+                payload.extend_from_slice(pkt);
+                write_segment(out, 0xE1, &payload)?;
+            }
+        }
+        if replace_com {
+            if let Some(com) = &comment_out {
+                write_segment(out, 0xFE, com.as_bytes())?;
+            }
+        }
+        Ok(())
+    };
+
+    let mut inserted_headers = false;
+    if !first_is_jfif {
+        emit_edited_headers(&mut out)?;
+        inserted_headers = true;
+    }
+
+    for piece in &parsed.pieces {
+        match piece {
+            Piece::Standalone { marker, .. } => out.extend_from_slice(&[0xFF, *marker]),
+            Piece::Scan { header, data, .. } => {
+                write_segment(&mut out, 0xDA, header)?;
+                out.extend_from_slice(data);
+            }
+            Piece::Segment { marker, payload, .. } => match *marker {
+                0xE0 if payload.starts_with(JFIF_HEADER) && payload.len() >= 14 => {
+                    if patch.strip_other_tags {
+                        let Some(head12) = payload.get(..12) else {
+                            return Err("Truncated JFIF header.".into());
+                        };
+                        let mut stripped = [0_u8; 14];
+                        if let Some(dst) = stripped.get_mut(..12) {
+                            dst.copy_from_slice(head12);
+                        }
+                        write_segment(&mut out, 0xE0, &stripped)?;
+                    } else {
+                        write_segment(&mut out, 0xE0, payload)?;
+                    }
+                    if !inserted_headers {
+                        emit_edited_headers(&mut out)?;
+                        inserted_headers = true;
+                    }
+                }
+                0xE2 if payload.starts_with(ICC_HEADER) && payload.len() > 14 => {
+                    write_segment(&mut out, 0xE2, payload)?;
+                }
+                0xEE if payload.starts_with(b"Adobe") && payload.len() == 12 => {
+                    write_segment(&mut out, 0xEE, payload)?;
+                }
+                0xE1 if payload.starts_with(EXIF_HEADER) => {
+                    if !replace_exif {
+                        write_segment(&mut out, 0xE1, payload)?;
+                    }
+                }
+                0xE1 if payload.starts_with(XMP_HEADER) || payload.starts_with(EXT_XMP_HEADER) => {
+                    if !replace_xmp {
+                        write_segment(&mut out, 0xE1, payload)?;
+                    }
+                }
+                0xFE => {
+                    if !replace_com {
+                        write_segment(&mut out, 0xFE, payload)?;
+                    }
+                }
+                0xE0..=0xEF => {
+                    if !patch.strip_other_tags {
+                        write_segment(&mut out, *marker, payload)?;
+                    }
+                }
+                other => write_segment(&mut out, other, payload)?,
+            },
+        }
+    }
+
+    out.extend_from_slice(&[0xFF, 0xD9]);
+
+    let mut warnings = Vec::new();
+    if patch.strip_other_tags && saw_c2pa {
+        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+    }
+    Ok(ImageClean { bytes: out, warnings })
+}
+
+pub(crate) fn looks_like_ai_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("negative prompt:")
+        || (low.contains("steps:") && low.contains("cfg scale:"))
+        || (low.contains("steps:") && low.contains("sampler:"))
+        || low.contains("comfyui")
+        || low.contains("stable diffusion")
+        || low.contains("midjourney")
+        || low.contains("dall-e")
+        || low.contains("novelai")
+        || low.contains("adobe firefly")
+        || low.contains("trainedalgorithmicmedia")
+        || low.contains("digitalsourcetype")
 }
 
 fn analyze(raw_bytes: &[u8], parsed: &ParsedJpeg<'_>, for_clean: bool) -> Result<(ImageInspect, bool), String> {
@@ -660,6 +1061,13 @@ fn write_exif_app1(out: &mut Vec<u8>, tiff: &[u8; 26]) {
     out.extend_from_slice(tiff);
 }
 
+fn write_exif_app1_slice(out: &mut Vec<u8>, tiff: &[u8]) -> Result<(), String> {
+    let mut payload = Vec::with_capacity(EXIF_HEADER.len() + tiff.len());
+    payload.extend_from_slice(EXIF_HEADER);
+    payload.extend_from_slice(tiff);
+    write_segment(out, 0xE1, &payload)
+}
+
 fn write_segment(out: &mut Vec<u8>, marker: u8, payload: &[u8]) -> Result<(), String> {
     let total = payload
         .len()
@@ -830,5 +1238,80 @@ mod tests {
         jpg.truncate(jpg.len() - 2); // drop EOI
         assert!(inspect(&jpg).is_err());
         assert!(clean(&jpg).is_err());
+    }
+
+    #[test]
+    fn exif_only_and_ai_only_and_lossless_edit_work_on_jpeg() {
+        let exif_tiff = exif::build_ifd0_tiff(&exif::ExifIfd0Edit {
+            orientation: Some(6),
+            artist: Some("CAMERA_OWNER".into()),
+            software: Some("CamOS 1.0".into()),
+            ..exif::ExifIfd0Edit::default()
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        let mut exif_seg = Vec::from(EXIF_HEADER);
+        exif_seg.extend_from_slice(&exif_tiff);
+
+        let mut xmp_seg = Vec::from(XMP_HEADER);
+        xmp_seg.extend_from_slice(
+            br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:rights>Studio CC</dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        );
+        let c2pa_seg = b"JP\0\0jumdc2pa-manifest";
+        let sd_com = b"a mountain ridge\nNegative prompt: blurry\nSteps: 20, Sampler: Euler, CFG scale: 7";
+
+        let jpg = minimal_jpeg(
+            &[
+                (0xE1, &exif_seg),
+                (0xE1, &xmp_seg),
+                (0xEB, c2pa_seg),
+                (0xFE, sd_com),
+            ],
+            false,
+            &[],
+        );
+
+        // 1. ExifOnly: strips EXIF Artist & Software (keeps Orientation=6) while keeping XMP dc:rights
+        let ex_only = clean_with_mode(&jpg, CleanMode::ExifOnly);
+        assert!(ex_only.is_ok());
+        if let Ok(res) = ex_only {
+            let after = inspect(&res.bytes);
+            assert!(after.is_ok());
+            if let Ok(a) = after {
+                assert_eq!(a.orientation, Some(6));
+                assert!(!a.findings.iter().any(|f| f.field == "Artist"));
+                assert!(a.findings.iter().any(|f| f.field == "dc:rights" && f.value == "Studio CC"));
+            }
+        }
+
+        // 2. AiMetadataOnly: strips C2PA and Stable Diffusion COM while keeping EXIF Artist & XMP dc:rights
+        let ai_only = clean_with_mode(&jpg, CleanMode::AiMetadataOnly);
+        assert!(ai_only.is_ok());
+        if let Ok(res) = ai_only {
+            let after = inspect(&res.bytes);
+            assert!(after.is_ok());
+            if let Ok(a) = after {
+                assert!(!a.findings.iter().any(|f| f.field == "C2PA Content Credentials"));
+                assert!(!a.findings.iter().any(|f| f.field == "Comment"));
+                assert!(a.findings.iter().any(|f| f.field == "Artist" && f.value == "CAMERA_OWNER"));
+            }
+        }
+
+        // 3. Explicit edit (T22 & T23): add ONLY an author tag to a clean JPEG
+        let clean_jpg = minimal_jpeg(&[], false, &[]);
+        let mut patch = MetadataEditPatch {
+            strip_other_tags: false,
+            ..MetadataEditPatch::default()
+        };
+        patch.fields.insert("author".into(), "<script>alert(1)</script>".into());
+        let edited = crate::edit(&clean_jpg, "photo.jpg", &patch);
+        assert_eq!(edited.report.status, Some(crate::Status::Pass));
+        assert!(edited.output.is_some());
+        assert_eq!(edited.report.after.len(), 1);
+        assert_eq!(
+            edited.report.after.first().map(|f| f.value.as_str()),
+            Some("<script>alert(1)</script>")
+        );
     }
 }

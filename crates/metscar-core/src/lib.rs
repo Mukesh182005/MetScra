@@ -134,14 +134,16 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
         FileType::Jpeg => clean_image(
             bytes,
             report,
+            options.mode,
             formats::jpeg::inspect,
-            formats::jpeg::clean,
+            formats::jpeg::clean_with_mode,
         ),
         FileType::Png => clean_image(
             bytes,
             report,
+            options.mode,
             formats::png::inspect,
-            formats::png::clean,
+            formats::png::clean_with_mode,
         ),
         FileType::Docx => clean_docx(bytes, report),
         FileType::Text => clean_text(bytes, report, options),
@@ -158,12 +160,13 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
 fn clean_image<FInspect, FClean>(
     bytes: &[u8],
     mut report: Report,
+    mode: CleanMode,
     inspect_fn: FInspect,
     clean_fn: FClean,
 ) -> CleanOutcome
 where
     FInspect: Fn(&[u8]) -> Result<formats::jpeg::ImageInspect, String>,
-    FClean: Fn(&[u8]) -> Result<formats::jpeg::ImageClean, String>,
+    FClean: Fn(&[u8], CleanMode) -> Result<formats::jpeg::ImageClean, String>,
 {
     let before_scan = match inspect_fn(bytes) {
         Ok(s) => s,
@@ -177,7 +180,7 @@ where
     report.before = before_scan.findings;
     report.details_before = Some(before_scan.details);
 
-    let cleaned = match clean_fn(bytes) {
+    let cleaned = match clean_fn(bytes, mode) {
         Ok(c) => c,
         Err(e) => {
             report.errors.push(e);
@@ -188,7 +191,7 @@ where
     report.warnings.extend(cleaned.warnings);
 
     // Mandatory verification: parse the cleaned bytes all over again.
-    let after_scan = match inspect_fn(&cleaned.bytes) {
+    let mut after_scan = match inspect_fn(&cleaned.bytes) {
         Ok(s) => s,
         Err(e) => {
             report.errors.push(format!("Verification re-scan failed: {e}"));
@@ -204,6 +207,39 @@ where
         after_scan.orientation,
     ) {
         report.errors.push(e);
+    }
+
+    // For targeted clean modes, mark intentionally untouched non-target findings as non-removable
+    // so they surface honestly as PASS_WITH_WARNINGS while any surviving target finding still FAILS.
+    if mode == CleanMode::ExifOnly {
+        for f in &mut after_scan.findings {
+            let is_exif_target = f.location.contains("EXIF")
+                || f.location.contains("eXIf")
+                || matches!(
+                    f.field.as_str(),
+                    "JFIF Thumbnail" | "JFXX Thumbnail" | "MPF Multi-Picture Data"
+                );
+            if !is_exif_target && f.removable {
+                f.removable = false;
+                f.explanation = format!(
+                    "{} Kept because EXIF Remover targets EXIF, GPS and thumbnails.",
+                    f.explanation
+                );
+            }
+        }
+    } else if mode == CleanMode::AiMetadataOnly {
+        for f in &mut after_scan.findings {
+            let is_ai_target = f.category == "AI Provenance"
+                || f.category == "Provenance"
+                || formats::jpeg::looks_like_ai_text(&f.value);
+            if !is_ai_target && f.removable {
+                f.removable = false;
+                f.explanation = format!(
+                    "{} Kept because AI Metadata Remover targets AI-generation tags and C2PA provenance.",
+                    f.explanation
+                );
+            }
+        }
     }
 
     report.after = after_scan.findings;
@@ -417,7 +453,7 @@ fn clean_pdf(bytes: &[u8], mut report: Report) -> CleanOutcome {
 /// Explicitly edit metadata fields into a brand-new copy (`name.edited.<ext>`),
 /// then re-parse from scratch to verify the edited container is valid.
 /// Never touches the input bytes and stays strictly separated from `clean()`.
-pub fn edit(bytes: &[u8], file_name: &str, _patch: &MetadataEditPatch) -> CleanOutcome {
+pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOutcome {
     let mut report = Report::new(file_name, bytes.len() as u64);
     report.details_before = Some(details::base_details(bytes));
     let detection = match detect::detect(bytes, file_name) {
@@ -434,15 +470,110 @@ pub fn edit(bytes: &[u8], file_name: &str, _patch: &MetadataEditPatch) -> CleanO
     report.file_type = detection.file_type;
     report.warnings.extend(detection.warnings);
 
-    // Format-specific lossless editors are enabled cleanly in Phases B–E.
-    report.errors.push(format!(
-        "Metadata editing for {} files is not supported yet.",
-        detection.file_type.label()
-    ));
-    report.status = Some(Status::Error);
+    match detection.file_type {
+        FileType::Jpeg => edit_image(
+            bytes,
+            report,
+            patch,
+            formats::jpeg::inspect,
+            formats::jpeg::edit,
+        ),
+        FileType::Png => edit_image(
+            bytes,
+            report,
+            patch,
+            formats::png::inspect,
+            formats::png::edit,
+        ),
+        other => {
+            report.errors.push(format!(
+                "Metadata editing for {} files is not supported yet.",
+                other.label()
+            ));
+            report.status = Some(Status::Error);
+            CleanOutcome {
+                report,
+                output: None,
+            }
+        }
+    }
+}
+
+fn edit_image<FInspect, FEdit>(
+    bytes: &[u8],
+    mut report: Report,
+    patch: &MetadataEditPatch,
+    inspect_fn: FInspect,
+    edit_fn: FEdit,
+) -> CleanOutcome
+where
+    FInspect: Fn(&[u8]) -> Result<formats::jpeg::ImageInspect, String>,
+    FEdit: Fn(&[u8], &MetadataEditPatch) -> Result<formats::jpeg::ImageClean, String>,
+{
+    let before_scan = match inspect_fn(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    let before_orientation = before_scan.orientation;
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let edited = match edit_fn(bytes, patch) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.warnings.extend(edited.warnings);
+
+    // Mandatory verification: parse the edited copy from scratch.
+    let after_scan = match inspect_fn(&edited.bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("Verification re-scan after edit failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+
+    if let Err(e) = verify::verify_edit(
+        patch,
+        before_orientation,
+        &after_scan.findings,
+        after_scan.orientation,
+    ) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_edit_status(true, &report.errors, !report.warnings.is_empty());
+    report.status = Some(status);
+
     CleanOutcome {
+        output: if status.allows_download() {
+            Some(edited.bytes)
+        } else {
+            None
+        },
         report,
-        output: None,
     }
 }
 

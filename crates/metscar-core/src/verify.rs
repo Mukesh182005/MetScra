@@ -1,7 +1,8 @@
 //! Decide the final status after a clean and enforce the "never add metadata" rule.
 //! Anything that went wrong is ERROR, and ERROR can never become PASS.
 
-use crate::model::{Finding, Risk, Status};
+use crate::model::{Finding, MetadataEditPatch, Risk, Status};
+use crate::risk::sanitize_value;
 
 /// `rescan_ok` is false if the cleaned output could not be parsed again.
 pub fn decide_status(
@@ -87,6 +88,107 @@ pub fn check_no_added_document_metadata(before: &[Finding], after: &[Finding]) -
             f.field, f.location
         ));
     }
+    Ok(())
+}
+
+/// Decide final status for an explicit opt-in metadata edit (`edit()`).
+/// Unlike `clean()`, user-chosen metadata is intentionally present in `after`,
+/// so PASS means re-parsing succeeded and every requested edit verified cleanly.
+pub fn decide_edit_status(rescan_ok: bool, errors: &[String], warnings_left: bool) -> Status {
+    if !rescan_ok || !errors.is_empty() {
+        return Status::Error;
+    }
+    if warnings_left {
+        Status::PassWithWarnings
+    } else {
+        Status::Pass
+    }
+}
+
+/// Verify an explicit metadata edit after re-parsing the output from scratch:
+/// 1. Orientation must not drift from the original.
+/// 2. Every non-empty requested field & custom field must appear in `after`.
+/// 3. When `strip_other_tags` is true, no unrequested High/Medium metadata may remain.
+pub fn verify_edit(
+    patch: &MetadataEditPatch,
+    before_orientation: Option<u16>,
+    after: &[Finding],
+    after_orientation: Option<u16>,
+) -> Result<(), String> {
+    if after_orientation.is_some() && after_orientation != before_orientation {
+        return Err(format!(
+            "Verification failed: output orientation ({after_orientation:?}) did not match input ({before_orientation:?})."
+        ));
+    }
+
+    let mut expected_values: Vec<String> = Vec::new();
+
+    for (key, raw_val) in &patch.fields {
+        let trimmed = raw_val.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("keywords") {
+            let tokens: Vec<String> = trimmed
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(sanitize_value)
+                .collect();
+            let whole = sanitize_value(trimmed);
+            expected_values.push(whole.clone());
+            for tok in &tokens {
+                expected_values.push(tok.clone());
+                let found = after
+                    .iter()
+                    .any(|f| f.value == *tok || f.value == whole || f.value.contains(tok.as_str()));
+                if !found {
+                    return Err(format!(
+                        "Verification failed: requested keyword '{tok}' was not found in edited output."
+                    ));
+                }
+            }
+        } else {
+            let expected = sanitize_value(trimmed);
+            expected_values.push(expected.clone());
+            if !after.iter().any(|f| f.value == expected) {
+                return Err(format!(
+                    "Verification failed: requested metadata field '{key}' was not found in edited output."
+                ));
+            }
+        }
+    }
+
+    for (key, raw_val) in &patch.custom_fields {
+        let trimmed = raw_val.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let expected = sanitize_value(trimmed);
+        expected_values.push(expected.clone());
+        if !after.iter().any(|f| f.value == expected) {
+            return Err(format!(
+                "Verification failed: requested custom field '{key}' was not found in edited output."
+            ));
+        }
+    }
+
+    if patch.strip_other_tags {
+        for f in after {
+            if f.removable && matches!(f.risk, Risk::High | Risk::Medium) {
+                let requested = expected_values
+                    .iter()
+                    .any(|ev| f.value == *ev || ev.contains(f.value.as_str()));
+                if !requested {
+                    return Err(format!(
+                        "Verification failed: unedited risky field '{}' remained even though strip_other_tags was enabled.",
+                        f.field
+                    ));
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 

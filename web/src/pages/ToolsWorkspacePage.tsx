@@ -12,10 +12,13 @@ import { AiAuditTool } from "../components/AiAuditTool";
 import { GlideTabs, Label, PageHero } from "../components/EditorialUI";
 import { FileWorkbench } from "../components/FileWorkbench";
 import { InspectorCard, RecentCard } from "../components/InspectorSidebar";
+import { MetadataEditorPanel } from "../components/MetadataEditorPanel";
 import type { AiAuditReport } from "../generated/AiAuditReport";
 import type { AiCleanOptions } from "../generated/AiCleanOptions";
 import type { AiCleanOutcome } from "../generated/AiCleanOutcome";
+import type { CleanMode } from "../generated/CleanMode";
 import type { CleanOptions } from "../generated/CleanOptions";
+import type { MetadataEditPatch } from "../generated/MetadataEditPatch";
 import type { Report } from "../generated/Report";
 import {
   TOOL_SUITES,
@@ -59,6 +62,7 @@ export type ToolsWorkspaceProps = {
   onPickFile: (f: File) => void;
   onToggleJoiners: (next: boolean) => void;
   onClean: (options?: Partial<CleanOptions>) => void;
+  onEdit: (patch: MetadataEditPatch) => void;
   onBackToInspection: () => void;
   onResetFile: () => void;
   // Text & AI props
@@ -105,6 +109,7 @@ export function ToolsWorkspacePage({
   onPickFile,
   onToggleJoiners,
   onClean,
+  onEdit,
   onBackToInspection,
   onResetFile,
   aiText,
@@ -135,10 +140,19 @@ export function ToolsWorkspacePage({
     activeOption.id === "image-viewer" || activeOption.id === "pdf-viewer" || activeOption.id === "docs-viewer";
   const isCleanerOption =
     activeOption.id === "image-remover" ||
+    activeOption.id === "image-exif" ||
+    activeOption.id === "image-ai" ||
     activeOption.id === "pdf-remover" ||
     activeOption.id === "docs-remover" ||
     activeOption.id === "text-pii-cleaner";
+  const isImageEditorOption = activeOption.id === "image-editor";
   const isAiTextOption = activeOption.id === "text-ai-audit" || activeOption.id === "text-ai-changer";
+  const activeCleanMode: CleanMode =
+    activeOption.id === "image-exif"
+      ? "exif_only"
+      : activeOption.id === "image-ai"
+        ? "ai_metadata_only"
+        : "all_metadata";
 
   const firstLiveOption = suite.options.find((o) => o.live);
 
@@ -301,6 +315,7 @@ export function ToolsWorkspacePage({
             {isCleanerOption && (
               <FileWorkbench
                 mode="clean"
+                cleanMode={activeCleanMode}
                 file={file}
                 report={report}
                 extras={extras}
@@ -322,6 +337,22 @@ export function ToolsWorkspacePage({
                   const viewer = suite.options.find((o) => o.id.endsWith("-viewer"));
                   if (viewer) onSelectOption(viewer.id);
                 }}
+              />
+            )}
+
+            {isImageEditorOption && (
+              <MetadataEditorPanel
+                file={file}
+                report={report}
+                cleanOutcome={cleanOutcome}
+                dragging={dragging}
+                setDragging={setDragging}
+                busy={busy}
+                fileError={fileError}
+                onPickFile={onPickFile}
+                onEdit={onEdit}
+                onBackToInspection={onBackToInspection}
+                onReset={onResetFile}
               />
             )}
 

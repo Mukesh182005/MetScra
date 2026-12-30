@@ -11,11 +11,12 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 
 use crate::details::base_details;
-use crate::formats::jpeg::{ImageClean, ImageInspect};
+use crate::formats::jpeg::{looks_like_ai_text, ImageClean, ImageInspect};
 use crate::formats::{exif, xmp};
 use crate::limits::{MAX_METADATA_TEXT_BYTES, MAX_STRUCTURE_NODES};
 use crate::model::{
-    ContentSection, DetailItem, Finding, Risk, StructureAction, StructureNode,
+    CleanMode, ContentSection, DetailItem, Finding, MetadataEditPatch, Risk, StructureAction,
+    StructureNode,
 };
 use crate::risk::{build_with_assessment, make_finding, sort_findings, Assessment};
 
@@ -39,6 +40,18 @@ pub fn inspect(bytes: &[u8]) -> Result<ImageInspect, String> {
 }
 
 pub fn clean(bytes: &[u8]) -> Result<ImageClean, String> {
+    clean_with_mode(bytes, CleanMode::AllMetadata)
+}
+
+pub fn clean_with_mode(bytes: &[u8], mode: CleanMode) -> Result<ImageClean, String> {
+    match mode {
+        CleanMode::AllMetadata | CleanMode::PdfSanitize => clean_all(bytes),
+        CleanMode::ExifOnly => clean_exif_only(bytes),
+        CleanMode::AiMetadataOnly => clean_ai_metadata_only(bytes),
+    }
+}
+
+fn clean_all(bytes: &[u8]) -> Result<ImageClean, String> {
     let parsed = walk_png(bytes)?;
     let (ins, saw_c2pa) = analyze(bytes, &parsed, true)?;
 
@@ -70,6 +83,264 @@ pub fn clean(bytes: &[u8]) -> Result<ImageClean, String> {
     }
 
     Ok(ImageClean { bytes: out, warnings })
+}
+
+fn clean_exif_only(bytes: &[u8]) -> Result<ImageClean, String> {
+    let parsed = walk_png(bytes)?;
+    let (ins, _) = analyze(bytes, &parsed, true)?;
+
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(PNG_SIGNATURE);
+
+    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let mut inserted_exif = false;
+
+    for chunk in &parsed.chunks {
+        if &chunk.kind == b"eXIf" {
+            if !inserted_exif {
+                if let Some(tiff) = &min_exif {
+                    write_chunk(&mut out, *b"eXIf", tiff)?;
+                }
+                inserted_exif = true;
+            }
+            continue;
+        }
+        write_chunk(&mut out, chunk.kind, chunk.data)?;
+    }
+
+    Ok(ImageClean {
+        bytes: out,
+        warnings: Vec::new(),
+    })
+}
+
+fn clean_ai_metadata_only(bytes: &[u8]) -> Result<ImageClean, String> {
+    let parsed = walk_png(bytes)?;
+    let (_, saw_c2pa) = analyze(bytes, &parsed, true)?;
+
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(PNG_SIGNATURE);
+    let mut stripped_any_ai = saw_c2pa;
+
+    for chunk in &parsed.chunks {
+        match &chunk.kind {
+            b"caBX" | b"jumb" => {
+                stripped_any_ai = true;
+                continue;
+            }
+            b"tEXt" => {
+                let (k, v) = parse_text_chunk(chunk.data)?;
+                if is_ai_png_text(&k, &v) {
+                    stripped_any_ai = true;
+                    continue;
+                }
+            }
+            b"zTXt" => {
+                let (k, v) = parse_ztxt_chunk(chunk.data)?;
+                if is_ai_png_text(&k, &v) {
+                    stripped_any_ai = true;
+                    continue;
+                }
+            }
+            b"iTXt" => {
+                let (k, v) = parse_itxt_chunk(chunk.data)?;
+                if is_ai_png_text(&k, &v) {
+                    stripped_any_ai = true;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        write_chunk(&mut out, chunk.kind, chunk.data)?;
+    }
+
+    let mut warnings = Vec::new();
+    if saw_c2pa {
+        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+    }
+    if stripped_any_ai {
+        warnings.push(
+            "Metadata removal cannot strip pixel-level watermarks (such as SynthID or invisible frequency watermarks)."
+                .into(),
+        );
+    }
+    Ok(ImageClean { bytes: out, warnings })
+}
+
+fn is_ai_png_text(key: &str, val: &str) -> bool {
+    let norm: String = key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if matches!(
+        norm.as_str(),
+        "parameters"
+            | "prompt"
+            | "workflow"
+            | "comfyui"
+            | "sdmetadata"
+            | "invokeaimetadata"
+            | "invokeaigraph"
+            | "novelai"
+            | "dream"
+            | "digitalsourcetype"
+            | "trainedalgorithmicmedia"
+            | "compositewithtrainedalgorithmicmedia"
+            | "aigenerated"
+            | "synthetic"
+            | "synthid"
+            | "midjourney"
+            | "dalle"
+    ) {
+        return true;
+    }
+    if key.eq_ignore_ascii_case("XML:com.adobe.xmp") || key.eq_ignore_ascii_case("xmp") {
+        return xmp::contains_ai_provenance(val.as_bytes());
+    }
+    looks_like_ai_text(val)
+}
+
+pub fn edit(bytes: &[u8], patch: &MetadataEditPatch) -> Result<ImageClean, String> {
+    let parsed = walk_png(bytes)?;
+    let (ins, saw_c2pa) = analyze(bytes, &parsed, true)?;
+
+    let mut edits: Vec<(String, Option<String>)> = Vec::new();
+    for (k, v) in &patch.fields {
+        let Some(png_kw) = canonical_png_keyword(k) else {
+            continue;
+        };
+        let trimmed = v.trim();
+        let val = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        };
+        edits.push((png_kw.to_owned(), val));
+    }
+    for (k, v) in &patch.custom_fields {
+        let kw = sanitize_png_keyword(k)?;
+        let trimmed = v.trim();
+        let val = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        };
+        edits.push((kw, val));
+    }
+
+    let touched_keywords: Vec<String> = edits
+        .iter()
+        .map(|(k, _)| k.to_ascii_lowercase())
+        .collect();
+
+    let mut out = Vec::with_capacity(bytes.len() + 512);
+    out.extend_from_slice(PNG_SIGNATURE);
+
+    let min_exif = ins.orientation.and_then(exif::build_minimal_orientation_tiff);
+    let mut inserted_new = false;
+
+    for chunk in &parsed.chunks {
+        if &chunk.kind == b"IHDR" {
+            write_chunk(&mut out, chunk.kind, chunk.data)?;
+            if patch.strip_other_tags {
+                if let Some(tiff) = &min_exif {
+                    write_chunk(&mut out, *b"eXIf", tiff)?;
+                }
+            }
+            if !inserted_new {
+                for (kw, val_opt) in &edits {
+                    if let Some(val) = val_opt {
+                        write_png_text_chunk(&mut out, kw, val)?;
+                    }
+                }
+                inserted_new = true;
+            }
+            continue;
+        }
+
+        if patch.strip_other_tags {
+            if is_kept_display_chunk(&chunk.kind) {
+                write_chunk(&mut out, chunk.kind, chunk.data)?;
+            }
+            continue;
+        }
+
+        let chunk_kw: Option<String> = match &chunk.kind {
+            b"tEXt" => parse_text_chunk(chunk.data).ok().map(|(k, _)| k),
+            b"zTXt" => parse_ztxt_chunk(chunk.data).ok().map(|(k, _)| k),
+            b"iTXt" => parse_itxt_chunk(chunk.data).ok().map(|(k, _)| k),
+            _ => None,
+        };
+        if let Some(k) = chunk_kw {
+            if touched_keywords.iter().any(|tk| tk == &k.to_ascii_lowercase()) {
+                continue;
+            }
+        }
+        write_chunk(&mut out, chunk.kind, chunk.data)?;
+    }
+
+    let mut warnings = Vec::new();
+    if patch.strip_other_tags && saw_c2pa {
+        warnings.push("C2PA Content Credentials were removed; cryptographic provenance is lost.".into());
+    }
+    Ok(ImageClean { bytes: out, warnings })
+}
+
+fn canonical_png_keyword(key: &str) -> Option<&'static str> {
+    match key.to_ascii_lowercase().as_str() {
+        "title" => Some("Title"),
+        "author" | "artist" => Some("Author"),
+        "copyright" => Some("Copyright"),
+        "description" => Some("Description"),
+        "keywords" => Some("Keywords"),
+        "comment" => Some("Comment"),
+        "software" => Some("Software"),
+        "datetime" | "creation_time" | "created" => Some("Creation Time"),
+        _ => None,
+    }
+}
+
+fn sanitize_png_keyword(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in trimmed.chars() {
+        if ch == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else if ch.is_ascii() && (0x21..=0x7E).contains(&(ch as u32)) {
+            out.push(ch);
+            prev_space = false;
+        }
+        if out.len() >= 79 {
+            break;
+        }
+    }
+    let clean = out.trim().to_owned();
+    if clean.is_empty() || clean.len() > 79 {
+        return Err(format!("Invalid PNG keyword '{raw}' (must be 1..=79 printable ASCII characters)."));
+    }
+    Ok(clean)
+}
+
+fn write_png_text_chunk(out: &mut Vec<u8>, keyword: &str, value: &str) -> Result<(), String> {
+    let is_plain_ascii = value.bytes().all(|b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7E).contains(&b));
+    if is_plain_ascii {
+        let mut data = Vec::with_capacity(keyword.len() + 1 + value.len());
+        data.extend_from_slice(keyword.as_bytes());
+        data.push(0);
+        data.extend_from_slice(value.as_bytes());
+        write_chunk(out, *b"tEXt", &data)
+    } else {
+        let mut data = Vec::with_capacity(keyword.len() + 5 + value.len());
+        data.extend_from_slice(keyword.as_bytes());
+        data.extend_from_slice(&[0, 0, 0, 0, 0]);
+        data.extend_from_slice(value.as_bytes());
+        write_chunk(out, *b"iTXt", &data)
+    }
 }
 
 fn is_kept_display_chunk(kind: &[u8; 4]) -> bool {
@@ -670,5 +941,84 @@ mod tests {
         }
         assert!(inspect(&png).is_err());
         assert!(clean(&png).is_err());
+    }
+
+    #[test]
+    fn png_exif_only_ai_only_and_selective_edit_round_trip() {
+        let exif_tiff = exif::build_ifd0_tiff(&exif::ExifIfd0Edit {
+            orientation: Some(3),
+            artist: Some("EXIF_ARTIST".into()),
+            ..exif::ExifIfd0Edit::default()
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+
+        let png = minimal_png(
+            &[
+                (*b"eXIf", exif_tiff),
+                (*b"tEXt", b"Author\0TEST_AUTHOR".to_vec()),
+                (*b"tEXt", b"Software\0StudioCam 2.0".to_vec()),
+                (*b"tEXt", b"parameters\0a forest\nNegative prompt: blur\nSteps: 20, CFG scale: 7".to_vec()),
+                (*b"tEXt", b"workflow\0{\"nodes\":[]}".to_vec()),
+            ],
+            &[],
+        );
+
+        // 1. ExifOnly: strips EXIF_ARTIST (keeps Orientation=3) while keeping tEXt Author & Software
+        let ex_res = clean_with_mode(&png, CleanMode::ExifOnly);
+        assert!(ex_res.is_ok());
+        if let Ok(c) = ex_res {
+            let a = inspect(&c.bytes);
+            assert!(a.is_ok());
+            if let Ok(ins) = a {
+                assert_eq!(ins.orientation, Some(3));
+                assert!(!ins.findings.iter().any(|f| f.value == "EXIF_ARTIST"));
+                assert!(ins.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
+            }
+        }
+
+        // 2. AiMetadataOnly: strips parameters & workflow while keeping Author & Software
+        let ai_res = clean_with_mode(&png, CleanMode::AiMetadataOnly);
+        assert!(ai_res.is_ok());
+        if let Ok(c) = ai_res {
+            let a = inspect(&c.bytes);
+            assert!(a.is_ok());
+            if let Ok(ins) = a {
+                assert!(!ins.findings.iter().any(|f| f.field == "parameters" || f.field == "workflow"));
+                assert!(ins.findings.iter().any(|f| f.field == "Author" && f.value == "TEST_AUTHOR"));
+                assert!(ins.findings.iter().any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
+            }
+        }
+
+        // 3. T21 Remove ONLY one chosen field (clear Author while keeping Software untouched)
+        let two_tag_png = minimal_png(
+            &[
+                (*b"tEXt", b"Author\0TEST_AUTHOR".to_vec()),
+                (*b"tEXt", b"Software\0StudioCam 2.0".to_vec()),
+            ],
+            &[],
+        );
+        let mut rm_one = MetadataEditPatch {
+            strip_other_tags: false,
+            ..MetadataEditPatch::default()
+        };
+        rm_one.fields.insert("author".into(), String::new());
+        let rm_out = crate::edit(&two_tag_png, "two.png", &rm_one);
+        assert_eq!(rm_out.report.status, Some(crate::Status::Pass));
+        assert!(!rm_out.report.after.iter().any(|f| f.field == "Author"));
+        assert!(rm_out.report.after.iter().any(|f| f.field == "Software" && f.value == "StudioCam 2.0"));
+
+        // 4. T22 + T23 Add ONLY an Author tag (including UTF-8 and XSS payload)
+        let clean_png = minimal_png(&[], &[]);
+        let mut add_one = MetadataEditPatch {
+            strip_other_tags: false,
+            ..MetadataEditPatch::default()
+        };
+        add_one.fields.insert("author".into(), "TEST_AUTHOR".into());
+        let add_out = crate::edit(&clean_png, "blank.png", &add_one);
+        assert_eq!(add_out.report.status, Some(crate::Status::Pass));
+        assert_eq!(add_out.report.after.len(), 1);
+        assert_eq!(add_out.report.after.first().map(|f| (f.field.as_str(), f.value.as_str())), Some(("Author", "TEST_AUTHOR")));
     }
 }

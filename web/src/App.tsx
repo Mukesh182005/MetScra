@@ -8,6 +8,7 @@ import { ThemeToggleSwitch } from "./components/ThemeToggleSwitch";
 import { WebScraperTool } from "./components/WebScraperTool";
 import type { AiCleanOptions } from "./generated/AiCleanOptions";
 import type { CleanOptions } from "./generated/CleanOptions";
+import type { MetadataEditPatch } from "./generated/MetadataEditPatch";
 import {
   FAQ_ITEMS,
   PAGES,
@@ -127,6 +128,7 @@ function AppShell({
   const [busy, setBusy] = useState("");
   const [fileError, setFileError] = useState("");
   const [removeJoiners, setRemoveJoiners] = useState(false);
+  const fileOpSeqRef = useRef(0);
 
   const [url, setUrl] = useState("");
   const [html, setHtml] = useState("");
@@ -350,6 +352,7 @@ function AppShell({
   /* ---------------- Real Rust/Wasm Inspect ---------------- */
   const handlePickFile = useCallback(
     async (file: File, nextRemoveJoiners = false) => {
+      const seq = ++fileOpSeqRef.current;
       setFileError("");
       setRemoveJoiners(nextRemoveJoiners);
 
@@ -380,9 +383,14 @@ function AppShell({
       setBusy(`Inspecting ${file.name} in Rust WebAssembly worker…`);
       try {
         const report = await engine.inspect(file, { remove_joiners: nextRemoveJoiners });
+        if (seq !== fileOpSeqRef.current) return;
         if (engine.engineVersion && !engineVer) setEngineVer(engine.engineVersion);
         const isImage = report.file_type === "jpeg" || report.file_type === "png";
         const { extras, previewUrl: pv } = await buildFileExtras(file, isImage && report.errors.length === 0);
+        if (seq !== fileOpSeqRef.current) {
+          if (pv) URL.revokeObjectURL(pv);
+          return;
+        }
         setPreviewUrl((old) => {
           if (old && old !== pv) URL.revokeObjectURL(old);
           return pv;
@@ -421,9 +429,10 @@ function AppShell({
           }
         }
       } catch (e) {
+        if (seq !== fileOpSeqRef.current) return;
         setFileError(e instanceof Error ? e.message : "That file could not be read.");
       } finally {
-        setBusy("");
+        if (seq === fileOpSeqRef.current) setBusy("");
       }
     },
     [engine, engineVer, page, registerScan, toolCategory],
@@ -441,11 +450,13 @@ function AppShell({
   const handleClean = useCallback(
     async (options?: Partial<CleanOptions>) => {
       if (current?.kind !== "file" || !current.file) return;
+      const seq = ++fileOpSeqRef.current;
       const targetFile = current.file;
       setFileError("");
       setBusy(`Cleaning and re-scanning a copy of ${targetFile.name}…`);
       try {
         const cleanRes = await engine.clean(targetFile, options);
+        if (seq !== fileOpSeqRef.current) return;
         if (engine.engineVersion && !engineVer) setEngineVer(engine.engineVersion);
         const updated: Scan = {
           ...current,
@@ -460,9 +471,44 @@ function AppShell({
         setCurrent(updated);
         setRecent((prev) => prev.map((s) => (s.localId === updated.localId ? updated : s)));
       } catch (e) {
+        if (seq !== fileOpSeqRef.current) return;
         setFileError(e instanceof Error ? e.message : "Cleaning failed in the background worker.");
       } finally {
-        setBusy("");
+        if (seq === fileOpSeqRef.current) setBusy("");
+      }
+    },
+    [current, engine, engineVer],
+  );
+
+  /* ---------------- Real Rust/Wasm Opt-In Metadata Edit + Re-Scan Proof ---------------- */
+  const handleEdit = useCallback(
+    async (patch: MetadataEditPatch) => {
+      if (current?.kind !== "file" || !current.file) return;
+      const seq = ++fileOpSeqRef.current;
+      const targetFile = current.file;
+      setFileError("");
+      setBusy(`Writing & verifying edited metadata copy of ${targetFile.name}…`);
+      try {
+        const editRes = await engine.edit(targetFile, patch);
+        if (seq !== fileOpSeqRef.current) return;
+        if (engine.engineVersion && !engineVer) setEngineVer(engine.engineVersion);
+        const updated: Scan = {
+          ...current,
+          subtitle: `${fileTypeLabel(editRes.report.file_type)} · EDITED · ${editRes.report.status ?? "ERROR"} · ${editRes.report.after.length} field(s)`,
+          cleanOutcome: {
+            report: editRes.report,
+            outputBytes: editRes.outputBytes,
+            outputName: editRes.outputName,
+          },
+          warnings: editRes.report.warnings,
+        };
+        setCurrent(updated);
+        setRecent((prev) => prev.map((s) => (s.localId === updated.localId ? updated : s)));
+      } catch (e) {
+        if (seq !== fileOpSeqRef.current) return;
+        setFileError(e instanceof Error ? e.message : "Editing failed in the background worker.");
+      } finally {
+        if (seq === fileOpSeqRef.current) setBusy("");
       }
     },
     [current, engine, engineVer],
@@ -473,6 +519,8 @@ function AppShell({
   }, []);
 
   const resetFileWorkbench = useCallback(() => {
+    fileOpSeqRef.current += 1;
+    setBusy("");
     setPreviewUrl((old) => {
       if (old) URL.revokeObjectURL(old);
       return null;
@@ -576,9 +624,23 @@ function AppShell({
   /* ---------------- Local HTML Markup Scraper (zero fetches) ---------------- */
   const runScrape = useCallback(
     (sourceHtml: string, sourceUrl: string) => {
+      const trimmedUrl = sourceUrl.trim();
+      if (trimmedUrl) {
+        const blockedLocal =
+          /^(?:file|javascript|data):/i.test(trimmedUrl) ||
+          /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/|$)/i.test(
+            trimmedUrl,
+          );
+        if (blockedLocal) {
+          setWebNotice(
+            "Blocked: MetScar rejects local, loopback, and private-network URLs (such as http://localhost) and never fetches any URL over the network.",
+          );
+          return false;
+        }
+      }
       if (!sourceHtml.trim()) {
         setWebNotice(
-          sourceUrl.trim()
+          trimmedUrl
             ? "MetScar makes zero network requests and will not fetch external URLs. Open the page, copy its view-source HTML, and paste it here — or click Load sample page."
             : "Paste the page HTML source to inspect it locally, or click Load sample page.",
         );
@@ -1426,6 +1488,7 @@ function AppShell({
             onPickFile={(f) => void handlePickFile(f)}
             onToggleJoiners={(next) => void handleToggleJoiners(next)}
             onClean={(opts) => void handleClean(opts)}
+            onEdit={(patch) => void handleEdit(patch)}
             onBackToInspection={handleBackToInspection}
             onResetFile={resetFileWorkbench}
             aiText={aiText}

@@ -12,6 +12,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
+import type { CleanMode } from "../generated/CleanMode";
 import type { CleanOptions } from "../generated/CleanOptions";
 import type { FileDetails } from "../generated/FileDetails";
 import type { Finding } from "../generated/Finding";
@@ -28,6 +29,7 @@ type StructFilter = "all" | "removed" | "kept" | "changed" | "warning";
 
 export type FileWorkbenchProps = {
   mode: WorkbenchMode;
+  cleanMode?: CleanMode;
   file: File | null;
   report: Report | null;
   extras: FileExtras | null;
@@ -384,6 +386,7 @@ function StructurePanel({ details }: { details: FileDetails }) {
 export function FileWorkbench(props: FileWorkbenchProps) {
   const {
     mode,
+    cleanMode = "all_metadata",
     report,
     extras,
     cleanOutcome,
@@ -979,11 +982,17 @@ export function FileWorkbench(props: FileWorkbenchProps) {
                       type="button"
                       data-testid="clean-btn"
                       data-magnetic
-                      onClick={() => onClean()}
+                      onClick={() => onClean({ mode: cleanMode })}
                       className="btn-fill inline-flex items-center gap-2 bg-[var(--ink)] px-6 py-3.5 text-[13.5px] font-bold text-[var(--paper)]"
                     >
                       <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      <span>Clear all things</span>
+                      <span>
+                        {cleanMode === "exif_only"
+                          ? "Strip EXIF & GPS"
+                          : cleanMode === "ai_metadata_only"
+                            ? "Strip AI Metadata & C2PA"
+                            : "Clear all things"}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -992,7 +1001,11 @@ export function FileWorkbench(props: FileWorkbenchProps) {
               <p className="mt-3 text-[13px] leading-relaxed text-[var(--ink-2)]">
                 {isText
                   ? "Tick individual items below and click Clean selected, or click Clear all things to remove every cleanable email, phone number and invisible character into a verified copy."
-                  : `Clicking Clear all things removes all ${removableFindings.length} cleanable metadata & hidden item(s) into a fresh copy (name.clean.ext) and re-scans the output from scratch.`}
+                  : cleanMode === "exif_only"
+                    ? "Removes EXIF, GPS coordinates, camera serials, MakerNotes and embedded thumbnails while preserving orientation, ICC profile, and non-EXIF chunks (XMP/IPTC/tEXt)."
+                    : cleanMode === "ai_metadata_only"
+                      ? "Removes Stable Diffusion parameters, ComfyUI prompts/workflows, Midjourney/DALL-E tags, DigitalSourceType XMP and C2PA manifests. Honest limit: metadata removal cannot strip pixel-level watermarks (such as SynthID)."
+                      : `Clicking Clear all things removes all ${removableFindings.length} cleanable metadata & hidden item(s) into a fresh copy (name.clean.ext) and re-scans the output from scratch.`}
               </p>
 
               {totalCount > 0 && (

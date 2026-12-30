@@ -165,6 +165,118 @@ pub fn build_minimal_orientation_tiff(orientation: u16) -> Option<[u8; 26]> {
     ])
 }
 
+/// Optional standard IFD0 ASCII fields for explicit lossless JPEG metadata editing.
+#[derive(Debug, Default, Clone)]
+pub struct ExifIfd0Edit {
+    pub orientation: Option<u16>,
+    pub image_description: Option<String>,
+    pub software: Option<String>,
+    pub date_time: Option<String>,
+    pub artist: Option<String>,
+    pub copyright: Option<String>,
+}
+
+/// Build a valid big-endian TIFF/EXIF IFD0 block containing optional Orientation (`1..=8`)
+/// plus any provided ASCII IFD0 tags (sorted strictly by ascending tag ID per TIFF 6.0).
+/// Returns `Ok(None)` when no valid entries are present.
+pub fn build_ifd0_tiff(edit: &ExifIfd0Edit) -> Result<Option<Vec<u8>>, String> {
+    enum EntryVal {
+        Short(u16),
+        Ascii(Vec<u8>),
+    }
+
+    let mut entries: Vec<(u16, EntryVal)> = Vec::new();
+
+    let push_ascii = |entries: &mut Vec<(u16, EntryVal)>, tag: u16, raw: &Option<String>| {
+        if let Some(s) = raw {
+            let clean: String = s
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control() && *c != '\0')
+                .collect();
+            if !clean.is_empty() && clean.is_ascii() {
+                let mut bytes = clean.into_bytes();
+                bytes.push(0); // TIFF ASCII strings are NUL-terminated
+                entries.push((tag, EntryVal::Ascii(bytes)));
+            }
+        }
+    };
+
+    push_ascii(&mut entries, 0x010E, &edit.image_description);
+    if let Some(code) = edit.orientation {
+        if (1..=8).contains(&code) {
+            entries.push((0x0112, EntryVal::Short(code)));
+        }
+    }
+    push_ascii(&mut entries, 0x0131, &edit.software);
+    push_ascii(&mut entries, 0x0132, &edit.date_time);
+    push_ascii(&mut entries, 0x013B, &edit.artist);
+    push_ascii(&mut entries, 0x8298, &edit.copyright);
+
+    if entries.is_empty() {
+        return Ok(None);
+    }
+
+    // TIFF 6.0 requires IFD entries to be sorted in ascending tag ID order.
+    entries.sort_by_key(|(tag, _)| *tag);
+
+    let entry_count = u16::try_from(entries.len())
+        .map_err(|_| "Too many EXIF IFD0 entries.".to_owned())?;
+    let ifd_size = 2 + (entries.len() * 12) + 4;
+    let data_start = 8 + ifd_size;
+
+    let mut out = Vec::with_capacity(data_start + 128);
+    // TIFF header: big-endian ("MM"), magic 42, IFD0 offset = 8
+    out.extend_from_slice(&[b'M', b'M', 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08]);
+    out.extend_from_slice(&entry_count.to_be_bytes());
+
+    let mut extra_data = Vec::new();
+
+    for (tag, val) in entries {
+        out.extend_from_slice(&tag.to_be_bytes());
+        match val {
+            EntryVal::Short(code) => {
+                out.extend_from_slice(&3_u16.to_be_bytes()); // SHORT
+                out.extend_from_slice(&1_u32.to_be_bytes()); // count = 1
+                let [hi, lo] = code.to_be_bytes();
+                out.extend_from_slice(&[hi, lo, 0, 0]);
+            }
+            EntryVal::Ascii(bytes) => {
+                let count = u32::try_from(bytes.len())
+                    .map_err(|_| "EXIF ASCII value exceeds TIFF size limit.".to_owned())?;
+                out.extend_from_slice(&2_u16.to_be_bytes()); // ASCII
+                out.extend_from_slice(&count.to_be_bytes());
+                if bytes.len() <= 4 {
+                    let mut inline = [0_u8; 4];
+                    if let Some(dst) = inline.get_mut(..bytes.len()) {
+                        dst.copy_from_slice(&bytes);
+                    }
+                    out.extend_from_slice(&inline);
+                } else {
+                    let offset = u32::try_from(data_start + extra_data.len())
+                        .map_err(|_| "EXIF TIFF offset overflow.".to_owned())?;
+                    out.extend_from_slice(&offset.to_be_bytes());
+                    extra_data.extend_from_slice(&bytes);
+                    if extra_data.len() % 2 == 1 {
+                        extra_data.push(0); // Word-align subsequent TIFF values
+                    }
+                }
+            }
+        }
+    }
+
+    // Next IFD offset = 0
+    out.extend_from_slice(&0_u32.to_be_bytes());
+    out.extend_from_slice(&extra_data);
+
+    // JPEG APP1 EXIF segment max is 65533 - 6 = 65527 bytes
+    if out.len() > 65_000 {
+        return Err("Edited EXIF metadata exceeds JPEG APP1 64 KB limit.".into());
+    }
+
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +299,31 @@ mod tests {
         }
         assert!(build_minimal_orientation_tiff(0).is_none());
         assert!(build_minimal_orientation_tiff(9).is_none());
+    }
+
+    #[test]
+    fn ifd0_editor_round_trips_ascii_tags_and_orientation() {
+        let built = build_ifd0_tiff(&ExifIfd0Edit {
+            orientation: Some(6),
+            image_description: Some("North Ridge".into()),
+            software: Some("MetScar".into()),
+            date_time: Some("2026:12:30 12:00:00".into()),
+            artist: Some("Field Desk".into()),
+            copyright: Some("CC0".into()),
+        });
+        assert!(built.is_ok());
+        if let Ok(Some(tiff)) = built {
+            let scan = parse_tiff_exif(&tiff, "JPEG APP1 (EXIF)", 0);
+            assert!(scan.is_ok());
+            if let Ok(s) = scan {
+                assert_eq!(s.orientation, Some(6));
+                assert!(s.findings.iter().any(|f| f.field == "Artist" && f.value == "Field Desk"));
+                assert!(s.findings.iter().any(|f| f.field == "Copyright" && f.value == "CC0"));
+                assert!(s.findings.iter().any(|f| f.field == "ImageDescription" && f.value == "North Ridge"));
+                assert!(s.findings.iter().any(|f| f.field == "Software" && f.value == "MetScar"));
+                assert!(s.findings.iter().any(|f| f.field == "DateTime" && f.value == "2026:12:30 12:00:00"));
+            }
+        }
     }
 
     #[test]

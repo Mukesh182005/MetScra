@@ -268,6 +268,173 @@ fn trim_nul_padding(bytes: &[u8]) -> &[u8] {
     bytes.get(..end).unwrap_or(bytes)
 }
 
+/// Detect whether raw XMP XML bytes contain AI-generation provenance tags or C2PA references.
+pub fn contains_ai_provenance(xml_bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(xml_bytes).to_ascii_lowercase();
+    text.contains("digitalsourcetype")
+        || text.contains("trainedalgorithmicmedia")
+        || text.contains("compositewithtrainedalgorithmicmedia")
+        || text.contains("c2pa")
+        || text.contains("dcterms:provenance")
+        || text.contains("stable diffusion")
+        || text.contains("comfyui")
+        || text.contains("midjourney")
+        || text.contains("dall-e")
+        || text.contains("adobe firefly")
+        || text.contains("novelai")
+        || text.contains("ai_generated")
+        || text.contains("aigenerated")
+        || text.contains("negative prompt:")
+}
+
+/// Structured fields for building an escaped UTF-8 XMP RDF/XML packet during explicit editing.
+#[derive(Debug, Default, Clone)]
+pub struct XmpEditFields {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub copyright: Option<String>,
+    pub description: Option<String>,
+    pub keywords: Vec<String>,
+    pub software: Option<String>,
+    pub create_date: Option<String>,
+    pub custom: Vec<(String, String)>,
+}
+
+/// Build a valid UTF-8 XMP packet from explicit user-edited fields, strictly XML-escaping
+/// every text value. Returns `None` when no non-empty fields were supplied.
+pub fn build_xmp_packet(fields: &XmpEditFields) -> Option<Vec<u8>> {
+    let mut body = String::new();
+
+    if let Some(title) = non_empty(&fields.title) {
+        body.push_str("      <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">");
+        body.push_str(&escape_xml(title));
+        body.push_str("</rdf:li></rdf:Alt></dc:title>\n");
+    }
+    if let Some(author) = non_empty(&fields.author) {
+        body.push_str("      <dc:creator><rdf:Seq><rdf:li>");
+        body.push_str(&escape_xml(author));
+        body.push_str("</rdf:li></rdf:Seq></dc:creator>\n");
+    }
+    if let Some(rights) = non_empty(&fields.copyright) {
+        body.push_str("      <dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">");
+        body.push_str(&escape_xml(rights));
+        body.push_str("</rdf:li></rdf:Alt></dc:rights>\n");
+    }
+    if let Some(desc) = non_empty(&fields.description) {
+        body.push_str("      <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">");
+        body.push_str(&escape_xml(desc));
+        body.push_str("</rdf:li></rdf:Alt></dc:description>\n");
+    }
+    let clean_keywords: Vec<&str> = fields
+        .keywords
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !clean_keywords.is_empty() {
+        body.push_str("      <dc:subject><rdf:Bag>");
+        for kw in clean_keywords {
+            body.push_str("<rdf:li>");
+            body.push_str(&escape_xml(kw));
+            body.push_str("</rdf:li>");
+        }
+        body.push_str("</rdf:Bag></dc:subject>\n");
+    }
+    if let Some(sw) = non_empty(&fields.software) {
+        body.push_str("      <xmp:CreatorTool>");
+        body.push_str(&escape_xml(sw));
+        body.push_str("</xmp:CreatorTool>\n");
+    }
+    if let Some(dt) = non_empty(&fields.create_date) {
+        body.push_str("      <xmp:CreateDate>");
+        body.push_str(&escape_xml(dt));
+        body.push_str("</xmp:CreateDate>\n");
+    }
+
+    let mut has_custom = false;
+    for (k, v) in &fields.custom {
+        let safe_name = sanitize_xml_local_name(k);
+        let trimmed_v = v.trim();
+        if !safe_name.is_empty() && !trimmed_v.is_empty() {
+            has_custom = true;
+            body.push_str("      <custom:");
+            body.push_str(&safe_name);
+            body.push('>');
+            body.push_str(&escape_xml(trimmed_v));
+            body.push_str("</custom:");
+            body.push_str(&safe_name);
+            body.push_str(">\n");
+        }
+    }
+
+    if body.is_empty() {
+        return None;
+    }
+
+    let custom_ns = if has_custom {
+        "\n        xmlns:custom=\"http://ns.adobe.com/xap/1.0/sType/Text#\""
+    } else {
+        ""
+    };
+
+    let packet = format!(
+        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+    <rdf:Description rdf:about=\"\"\n\
+        xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\
+        xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"{custom_ns}>\n\
+{body}    </rdf:Description>\n\
+  </rdf:RDF>\n\
+</x:xmpmeta>\n\
+<?xpacket end=\"w\"?>"
+    );
+    Some(packet.into_bytes())
+}
+
+fn non_empty(opt: &Option<String>) -> Option<&str> {
+    opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn escape_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && c != '\n' && c != '\r' && c != '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn sanitize_xml_local_name(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if out.is_empty() {
+            if ch.is_ascii_alphabetic() || ch == '_' {
+                out.push(ch);
+            } else if ch.is_ascii_digit() {
+                out.push('_');
+                out.push(ch);
+            }
+        } else if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+            out.push(ch);
+        } else if ch.is_ascii_whitespace() {
+            out.push('_');
+        }
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +475,31 @@ mod tests {
         </x:xmpmeta>"#;
         let scan = parse_xmp(xml, "XMP", 0);
         assert!(scan.is_ok_and(|s| s.has_c2pa));
+        assert!(contains_ai_provenance(xml));
+    }
+
+    #[test]
+    fn builds_and_round_trips_escaped_xmp_packet() {
+        let built = build_xmp_packet(&XmpEditFields {
+            title: Some("Ridge <1> & Co".into()),
+            author: Some("Field \"Desk\"".into()),
+            copyright: Some("2026 Studio".into()),
+            description: Some("Morning fog".into()),
+            keywords: vec!["landscape".into(), "ridge".into()],
+            software: Some("MetScar".into()),
+            create_date: Some("2026-12-30".into()),
+            custom: vec![("Project Code".into(), "M-42".into())],
+        });
+        assert!(built.is_some());
+        if let Some(pkt) = built {
+            let scan = parse_xmp(&pkt, "JPEG APP1 (XMP)", 0);
+            assert!(scan.is_ok());
+            if let Ok(s) = scan {
+                assert!(s.findings.iter().any(|f| f.field == "dc:title" && f.value == "Ridge <1> & Co"));
+                assert!(s.findings.iter().any(|f| f.field == "dc:creator" && f.value == "Field \"Desk\""));
+                assert!(s.findings.iter().any(|f| f.field == "custom:Project_Code" && f.value == "M-42"));
+            }
+        }
     }
 
     #[test]

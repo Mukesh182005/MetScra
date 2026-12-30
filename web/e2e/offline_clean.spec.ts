@@ -234,8 +234,11 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   await page.getByTestId("clean-btn").click();
   await expect(page.getByTestId("result-status")).toContainText("PASS — No known risky fields found by MetScar");
 
-  // 2. Local HTML Scraper (zero fetches)
+  // 2. Local HTML Scraper (zero fetches + blocks http://localhost per T10)
   await page.locator("header").getByRole("button", { name: /^Scraper$/i }).click();
+  await page.locator("#metscar-url").fill("http://localhost");
+  await page.getByRole("button", { name: /Inspect markup/i }).click();
+  await expect(page.locator('[role="alert"]').first()).toContainText(/Blocked/i);
   await page.getByRole("button", { name: /Load sample page/i }).click();
   await expect(page.getByRole("heading", { name: /How this page presents/i })).toBeVisible();
   await expect(page.getByRole("complementary")).toContainText("The Quiet Return of the Printed Map — Fieldnotes Journal");
@@ -246,6 +249,22 @@ test("supports offline specimens, local HTML scraper, signature reference, engin
   // Verify all 6 categories live on this single page
   const categories = await page.getByTestId("tools-category-bar").getByRole("tab").allTextContents();
   expect(categories.map((c) => c.trim())).toEqual(["Image", "PDF", "Docs", "Video", "Audio", "Text & AI"]);
+
+  // Verify Phase B Image Metadata Editor works offline with XSS safety (T22 + T23)
+  await page.getByTestId("tool-opt-image-editor").click();
+  if (await page.getByRole("button", { name: /Change image/i }).count()) {
+    await page.getByRole("button", { name: /Change image/i }).click();
+  }
+  await page.getByTestId("editor-file-input").setInputFiles({
+    name: "edit-me.png",
+    mimeType: "image/png",
+    buffer: makePlantedPng("OLD_AUTHOR"),
+  });
+  await page.getByTestId("edit-field-author").waitFor();
+  await page.getByTestId("edit-field-author").fill("<script>alert(1)</script>");
+  await page.getByTestId("edit-save-btn").click();
+  await expect(page.getByTestId("edit-result-status")).toContainText("EDIT VERIFIED");
+  await expect(page.locator(".findings-list")).toContainText("<script>alert(1)</script>");
 
   // Verify unfinished phase options honestly show "Not supported yet"
   await page.getByTestId("tools-category-bar").getByRole("tab", { name: /^Video$/i }).click();

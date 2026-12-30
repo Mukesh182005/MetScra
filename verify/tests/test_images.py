@@ -296,3 +296,91 @@ def test_corrupt_and_renamed_images(cli: Path, exiftool: str, tmp_path: Path):
     out = tmp_path / "actually_jpeg.clean.jpg"
     assert out.is_file()
     assert b"TEST_AUTHOR" not in out.read_bytes()
+
+
+def test_phase_b_exif_only_ai_only_and_metadata_editor(cli: Path, exiftool: str, tmp_path: Path):
+    # 0. T24: CLI --help works with exit code 0 and lists inspect, clean, edit
+    help_proc = subprocess.run([str(cli), "--help"], capture_output=True, text=True, timeout=30)
+    assert help_proc.returncode == 0
+    for kw in ("inspect", "clean", "edit"):
+        assert kw in help_proc.stdout
+
+    # 1. JPEG --mode exif strips EXIF/GPS while preserving Orientation + XMP Rights
+    jpg_exif = tmp_path / "exif_case.jpg"
+    Image.new("RGB", (24, 24), (120, 80, 40)).save(jpg_exif, "JPEG", icc_profile=_srgb_icc_bytes())
+    _run_exiftool(
+        exiftool,
+        "-EXIF:Artist=EXIF_OWNER",
+        "-EXIF:GPSLatitude=10.0",
+        "-EXIF:GPSLatitudeRef=N",
+        "-EXIF:Orientation#=6",
+        "-XMP-dc:Rights=KEEP_THIS_RIGHTS",
+        jpg_exif,
+    )
+    code, rep = run_cli(cli, "clean", jpg_exif, "--mode", "exif")
+    assert code == 0, rep
+    assert rep["status"] in ("PASS", "PASS_WITH_WARNINGS")
+    exif_out = tmp_path / "exif_case.clean.jpg"
+    tags = _read_exiftool_json(exiftool, exif_out)
+    assert tags.get("IFD0:Orientation") == 6
+    assert "IFD0:Artist" not in tags
+    assert not any(k.startswith("GPS:") for k in tags)
+    assert tags.get("XMP-dc:Rights") == "KEEP_THIS_RIGHTS"
+
+    # 2. PNG --mode ai strips Stable Diffusion parameters & ComfyUI workflow while keeping Author
+    png_ai = tmp_path / "ai_case.png"
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Author", "KEEP_HUMAN_AUTHOR")
+    info.add_text("parameters", "a mountain\nNegative prompt: blur\nSteps: 20, CFG scale: 7")
+    info.add_text("workflow", '{"nodes": [{"id": 1}]}')
+    Image.new("RGB", (20, 20), (30, 90, 140)).save(png_ai, "PNG", pnginfo=info)
+    code, rep = run_cli(cli, "clean", png_ai, "--mode", "ai")
+    assert code == 0, rep
+    ai_out = tmp_path / "ai_case.clean.png"
+    ai_tags = _read_exiftool_json(exiftool, ai_out)
+    assert ai_tags.get("PNG:Author") == "KEEP_HUMAN_AUTHOR"
+    assert "PNG:Parameters" not in ai_tags
+    assert "PNG:Workflow" not in ai_tags
+    assert b"Negative prompt" not in ai_out.read_bytes()
+
+    # 3. T21: Remove ONLY one chosen field (Author cleared, Software kept intact)
+    png_two = tmp_path / "two_fields.png"
+    info2 = PngImagePlugin.PngInfo()
+    info2.add_text("Author", "REMOVE_ME_ONLY")
+    info2.add_text("Software", "KEEP_THIS_SOFTWARE")
+    Image.new("RGB", (16, 16), (60, 60, 60)).save(png_two, "PNG", pnginfo=info2)
+    patch_rm = json.dumps({"strip_other_tags": False, "fields": {"author": ""}})
+    code, rep = run_cli(cli, "edit", png_two, "--patch", patch_rm)
+    assert code == 0, rep
+    assert rep["status"] == "PASS"
+    rm_out = tmp_path / "two_fields.edited.png"
+    rm_tags = _read_exiftool_json(exiftool, rm_out)
+    assert "PNG:Author" not in rm_tags
+    assert rm_tags.get("PNG:Software") == "KEEP_THIS_SOFTWARE"
+
+    # 4. T22 + T23: Add ONLY an Author tag to a clean JPEG (incl. XSS string), original unchanged, no overwrite
+    clean_jpg = tmp_path / "clean_orig.jpg"
+    Image.new("RGB", (24, 18), (200, 150, 90)).save(clean_jpg, "JPEG")
+    orig_hash = sha256(clean_jpg)
+    xss_author = "<script>alert(1)</script>"
+    patch_add = json.dumps({"strip_other_tags": False, "fields": {"author": xss_author}})
+    code, rep = run_cli(cli, "edit", clean_jpg, "--patch", patch_add)
+    assert code == 0, rep
+    assert rep["status"] == "PASS"
+    assert sha256(clean_jpg) == orig_hash
+    edited_jpg = tmp_path / "clean_orig.edited.jpg"
+    assert edited_jpg.is_file()
+    ed_tags = _read_exiftool_json(exiftool, edited_jpg)
+    exif_keys = [k for k in ed_tags if k.startswith(("IFD", "ExifIFD", "GPS", "XMP", "IPTC"))]
+    assert exif_keys == ["IFD0:Artist"], exif_keys
+    assert ed_tags["IFD0:Artist"] == xss_author
+    with Image.open(edited_jpg) as im:
+        im.load()
+        assert im.size == (24, 18)
+
+    # Re-running edit must NOT overwrite existing .edited.jpg
+    ed_hash = sha256(edited_jpg)
+    code2, rep2 = run_cli(cli, "edit", clean_jpg, "--patch", patch_add)
+    assert code2 == 2
+    assert rep2["status"] == "ERROR"
+    assert sha256(edited_jpg) == ed_hash
