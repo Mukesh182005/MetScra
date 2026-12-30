@@ -27,7 +27,7 @@ Native test wrapper (dev only)
 |---|---|
 | `crates/metscar-core` | Pure Rust content detection, 12-format parsers/cleaners/editors, AI & humanizer auditor/rewriter, risk rules, and re-scan verification. Zero filesystem or network access. |
 | `crates/metscar-wasm` | `wasm-bindgen` bridge invoked inside the Web Worker. |
-| `crates/metscar-cli` | Native CLI wrapper (`inspect` / `clean` / `edit`) used by the independent Python verification suite. |
+| `crates/metscar-cli` | Native CLI wrapper (`inspect` / `clean` / `edit` / `--version` / `-V` / `--help`) used by the independent Python verification suite. |
 | `web/` | Vite + React + TypeScript front end (`01 Inspect`, `02 Cleaner`, `03 Scraper`, `04 Tools` 6-suite/21-option workspace, `05 API`, `06 Engine & CLI`, `07 Guides & Docs`), Vitest tests, Playwright offline E2E tests, and `public/_headers` CSP. |
 | `verify/` | Development-only Python `pytest` suite that plants synthetic values (`TEST_AUTHOR`, GPS `10 N 20 E`, `SN-TEST-0001`) and independently verifies cleaned & edited outputs. |
 

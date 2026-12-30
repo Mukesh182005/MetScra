@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use metscar_core::ai_audit::{audit_text, clean_text, AiCleanOptions};
+use metscar_core::detect::detect;
 use metscar_core::{clean, inspect, CleanOptions};
 
 const SHORT_HUMANIZED: &str = "Honestly, most people get deep work completely wrong — it's not just about working harder, it's about protecting your attention. \
@@ -121,5 +122,42 @@ fn bench_file_inspect_clean(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_ai_audit, bench_file_inspect_clean);
+fn bench_detect_binary_precheck(c: &mut Criterion) {
+    let mut group = c.benchmark_group("detect_precheck");
+    group.sample_size(20);
+    group.measurement_time(Duration::from_secs(4));
+
+    // 16 MiB unknown binary blob whose bytes are valid UTF-8/ASCII except early NUL/C0 controls
+    // (worst-case for naive full-buffer std::str::from_utf8 before checking binary controls).
+    let mut bin_early = vec![b'A'; 16 * 1024 * 1024];
+    for b in bin_early.iter_mut().skip(64).take(4) {
+        *b = 0x00;
+    }
+
+    // 16 MiB unknown binary blob with NUL byte at offset 4,096 (inside 8 KiB pre-check window).
+    let mut bin_4kb = vec![b'B'; 16 * 1024 * 1024];
+    if let Some(slot) = bin_4kb.get_mut(4096) {
+        *slot = 0x00;
+    }
+
+    let text_2mb = make_large_text_file(2 * 1024 * 1024);
+
+    group.bench_function("detect_16mb_unknown_binary_early_nul", |b| {
+        b.iter(|| detect(black_box(&bin_early), black_box("unknown.bin")))
+    });
+    group.bench_function("detect_16mb_unknown_binary_nul_at_4kb", |b| {
+        b.iter(|| detect(black_box(&bin_4kb), black_box("unknown4k.bin")))
+    });
+    group.bench_function("detect_2mb_valid_utf8_text", |b| {
+        b.iter(|| detect(black_box(&text_2mb), black_box("large.txt")))
+    });
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_ai_audit,
+    bench_file_inspect_clean,
+    bench_detect_binary_precheck
+);
 criterion_main!(benches);

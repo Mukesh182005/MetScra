@@ -10,6 +10,7 @@ const JPEG_MAGIC: &[u8] = &[0xFF, 0xD8, 0xFF];
 const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const PDF_MAGIC: &[u8] = b"%PDF-";
+const BINARY_PRECHECK_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetectError {
@@ -133,7 +134,7 @@ fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
         return Ok(FileType::Text);
     }
     Err(DetectError::Unsupported(
-        "the content does not match JPEG, PNG, PDF, DOCX, audio or text.".into(),
+        "the content does not match JPEG, PNG, PDF, DOCX, audio, video or text.".into(),
     ))
 }
 
@@ -187,11 +188,35 @@ pub fn text_encoding(bytes: &[u8]) -> Option<TextEncoding> {
     valid_utf8_text(bytes).then_some(TextEncoding::Utf8)
 }
 
+/// Fast bounded pre-check over the first 8 KiB for non-UTF-16 buffers.
+/// In UTF-8, bytes `< 0x20` can only represent ASCII C0 control characters
+/// (never multi-byte sequences), so spotting a NUL or disallowed C0 control
+/// byte in the prefix rejects large unknown binary blobs without scanning
+/// the entire buffer.
+fn has_binary_control_in_prefix(bytes: &[u8]) -> bool {
+    let prefix = bytes
+        .get(..bytes.len().min(BINARY_PRECHECK_BYTES))
+        .unwrap_or(bytes);
+    prefix.iter().any(|&b| is_binary_control_byte(b))
+}
+
+#[inline]
+fn is_binary_control_byte(b: u8) -> bool {
+    b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C)
+}
+
 fn valid_utf8_text(bytes: &[u8]) -> bool {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => !s.chars().any(is_binary_control),
-        Err(_) => false,
+    if has_binary_control_in_prefix(bytes) {
+        return false;
     }
+    if std::str::from_utf8(bytes).is_err() {
+        return false;
+    }
+    !bytes
+        .get(BINARY_PRECHECK_BYTES..)
+        .unwrap_or(&[])
+        .iter()
+        .any(|&b| is_binary_control_byte(b))
 }
 
 fn valid_utf16(bytes: &[u8], little_endian: bool) -> bool {
@@ -339,14 +364,79 @@ mod tests {
 
     #[test]
     fn binary_is_unsupported() {
-        assert!(matches!(
-            kind(&[0, 1, 2, 3, 0xFE], "a.bin"),
-            Err(DetectError::Unsupported(_))
-        ));
+        let err = detect(&[0, 1, 2, 3, 0xFE], "a.bin");
+        assert_eq!(
+            err.as_ref().err().map(ToString::to_string).as_deref(),
+            Some(
+                "Unsupported file: the content does not match JPEG, PNG, PDF, DOCX, audio, video or text."
+            )
+        );
         assert!(matches!(
             kind(b"abc\0def", "a.txt"),
             Err(DetectError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn binary_precheck_rejects_large_unknown_binary_and_preserves_valid_large_and_utf16_text() {
+        // Large unknown binary with early NUL (inside 8 KiB pre-check window)
+        let mut early_nul = vec![b'A'; 64 * 1024];
+        if let Some(b) = early_nul.get_mut(128) {
+            *b = 0x00;
+        }
+        assert!(matches!(
+            kind(&early_nul, "blob.bin"),
+            Err(DetectError::Unsupported(_))
+        ));
+
+        // Large unknown binary with NUL AFTER 8 KiB pre-check window must still be rejected
+        let mut late_nul = vec![b'A'; 64 * 1024];
+        if let Some(b) = late_nul.get_mut(20 * 1024) {
+            *b = 0x00;
+        }
+        assert!(matches!(
+            kind(&late_nul, "late.bin"),
+            Err(DetectError::Unsupported(_))
+        ));
+
+        // Large valid UTF-8 text (> 8 KiB) containing allowed whitespace controls and Unicode
+        let chunk = "Line\twith\ttabs, form-feed\x0C, punctuation! ಕನ್ನಡ\u{200D}ಪಠ್ಯ\r\n";
+        let large_text = chunk.repeat(400);
+        assert!(large_text.len() > BINARY_PRECHECK_BYTES);
+        assert_eq!(kind(large_text.as_bytes(), "large.txt"), Ok(FileType::Text));
+
+        // Large valid UTF-8 BOM text (> 8 KiB)
+        let mut large_bom = b"\xEF\xBB\xBF".to_vec();
+        large_bom.extend_from_slice(large_text.as_bytes());
+        assert_eq!(kind(&large_bom, "bom.txt"), Ok(FileType::Text));
+        assert_eq!(text_encoding(&large_bom), Some(TextEncoding::Utf8Bom));
+
+        // Large UTF-16 LE BOM and UTF-16 BE BOM text (> 8 KiB) still detected cleanly
+        let mut utf16_le = vec![0xFF, 0xFE];
+        let mut utf16_be = vec![0xFE, 0xFF];
+        for ch in "Hello\tWorld\r\n".repeat(1000).encode_utf16() {
+            utf16_le.extend_from_slice(&ch.to_le_bytes());
+            utf16_be.extend_from_slice(&ch.to_be_bytes());
+        }
+        assert!(utf16_le.len() > BINARY_PRECHECK_BYTES);
+        assert_eq!(kind(&utf16_le, "le.txt"), Ok(FileType::Text));
+        assert_eq!(text_encoding(&utf16_le), Some(TextEncoding::Utf16Le));
+        assert_eq!(kind(&utf16_be, "be.txt"), Ok(FileType::Text));
+        assert_eq!(text_encoding(&utf16_be), Some(TextEncoding::Utf16Be));
+
+        // Truncated binary headers must return Unsupported cleanly without panicking
+        for truncated in [
+            &[0x89, b'P', b'N', b'G'][..],
+            &[0xFF, 0xD8][..],
+            &b"RIFF\x04\x00"[..],
+            &[0x1A, 0x45][..],
+            &[0xFF, 0xFE, 0x00][..], // odd-length truncated UTF-16 LE
+        ] {
+            assert!(matches!(
+                kind(truncated, "truncated.bin"),
+                Err(DetectError::Unsupported(_))
+            ));
+        }
     }
 
     #[test]

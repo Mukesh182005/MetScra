@@ -26,7 +26,8 @@ const CLI_COMMANDS: CliCommandDoc[] = [
       ["--remove-joiners", "flag", "optional", "For plain text: also flag U+200C / U+200D joiners. Default off."],
       ["--json", "flag", "optional", "Print structured machine-readable output to stdout."],
     ],
-    example: `metscar-cli inspect holiday.png
+    example: `metscar-cli --version
+metscar-cli inspect holiday.png
 metscar-cli inspect holiday.png --json`,
   },
   {

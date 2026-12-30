@@ -1,8 +1,11 @@
 //! `metscar-cli`: a small native wrapper used by the Python verify suite.
 //!
 //! Usage:
-//!   metscar-cli inspect FILE [--json]
+//!   metscar-cli --help
+//!   metscar-cli --version | -V
+//!   metscar-cli inspect FILE [--remove-joiners] [--json]
 //!   metscar-cli clean FILE [--out DIR] [--json]
+//!   metscar-cli edit FILE --patch JSON [--out DIR] [--json]
 //!
 //! Exit codes: 0 = PASS / PASS_WITH_WARNINGS / inspection ok,
 //!             1 = FAIL, 2 = ERROR, 64 = bad usage.
@@ -23,8 +26,22 @@ use metscar_core::{
     Status,
 };
 
-const USAGE: &str = "MetScar CLI — offline metadata inspection, cleaning and editing\n\nusage:\n  metscar-cli --help\n  metscar-cli inspect FILE [--remove-joiners] [--json]\n  metscar-cli clean FILE [--out DIR] [--mode all|exif|ai|pdf-sanitize] [--approve-all | --approve ID1,ID2] [--remove-joiners] [--json]\n  metscar-cli edit FILE --patch JSON [--out DIR] [--json]";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+const USAGE: &str = "MetScar CLI — offline metadata inspection, cleaning and editing\n\nusage:\n  metscar-cli --help\n  metscar-cli --version | -V\n  metscar-cli inspect FILE [--remove-joiners] [--json]\n  metscar-cli clean FILE [--out DIR] [--mode all|exif|ai|pdf-sanitize] [--approve-all | --approve ID1,ID2] [--remove-joiners] [--json]\n  metscar-cli edit FILE --patch JSON [--out DIR] [--json]";
+
+fn version_line() -> String {
+    format!("metscar-cli {VERSION}")
+}
+
+#[derive(Debug)]
+enum Invocation {
+    Help,
+    Version,
+    Run(Args),
+}
+
+#[derive(Debug)]
 struct Args {
     command: String,
     file: PathBuf,
@@ -39,16 +56,16 @@ struct Args {
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    if raw_args.is_empty()
-        || raw_args
-            .iter()
-            .any(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
-    {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let args = match parse_args(raw_args) {
-        Ok(a) => a,
+    let args = match parse_invocation(raw_args) {
+        Ok(Invocation::Help) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Invocation::Version) => {
+            println!("{}", version_line());
+            return ExitCode::SUCCESS;
+        }
+        Ok(Invocation::Run(a)) => a,
         Err(msg) => {
             eprintln!("{msg}\n{USAGE}");
             return ExitCode::from(64);
@@ -68,6 +85,24 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn parse_invocation(raw: Vec<String>) -> Result<Invocation, String> {
+    if raw.is_empty()
+        || raw
+            .iter()
+            .any(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
+    {
+        return Ok(Invocation::Help);
+    }
+    if matches!(raw.first().map(String::as_str), Some("--version" | "-V")) {
+        return if raw.len() == 1 {
+            Ok(Invocation::Version)
+        } else {
+            Err("version flag does not accept additional arguments".into())
+        };
+    }
+    parse_args(raw).map(Invocation::Run)
 }
 
 fn parse_args(raw: Vec<String>) -> Result<Args, String> {
@@ -113,7 +148,7 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
             "--out" if command == "clean" || command == "edit" => {
                 out_dir = Some(PathBuf::from(it.next().ok_or("--out needs a directory")?))
             }
-            _ if a.starts_with("--") => return Err(format!("unknown option '{a}'")),
+            _ if a.starts_with("--") || a == "-V" => return Err(format!("unknown option '{a}'")),
             _ if file.is_none() => file = Some(PathBuf::from(a)),
             _ => return Err("only one FILE is allowed".into()),
         }
@@ -233,10 +268,27 @@ fn run(args: &Args) -> ExitCode {
     exit_for(report.status)
 }
 
+/// Return only the final file basename for user-facing error messages so full
+/// local OS paths are never echoed into `Report.errors` or CLI output.
+/// Handles both Unix (`/`) and Windows (`\`) separators on any host platform.
+fn safe_path_label(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let base = raw
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("");
+    if base.is_empty() || base == "." || base == ".." || base.ends_with(':') {
+        "the input file".to_owned()
+    } else {
+        base.to_owned()
+    }
+}
+
 fn read_input(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let label = safe_path_label(path);
+    let meta = fs::metadata(path).map_err(|e| format!("Cannot read {label}: {e}"))?;
     if !meta.is_file() {
-        return Err(format!("{} is not a regular file.", path.display()));
+        return Err(format!("{label} is not a regular file."));
     }
     if meta.len() > MAX_FILE_BYTES {
         // Let the engine produce the standard size message without reading it all.
@@ -246,18 +298,19 @@ fn read_input(path: &Path) -> Result<Vec<u8>, String> {
             MAX_FILE_BYTES / 1_048_576
         ));
     }
-    fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))
+    fs::read(path).map_err(|e| format!("Cannot read {label}: {e}"))
 }
 
 /// Create the file only if it does not already exist.
 fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
+    let label = safe_path_label(path);
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|e| format!("Will not write {}: {e}", path.display()))?;
+        .map_err(|e| format!("Will not write {label}: {e}"))?;
     f.write_all(data)
-        .map_err(|e| format!("Writing {} failed: {e}", path.display()))
+        .map_err(|e| format!("Writing {label} failed: {e}"))
 }
 
 fn display_name(path: &Path) -> String {
@@ -389,6 +442,73 @@ mod tests {
         assert_eq!(
             display_name(Path::new("/tmp/sample.clean.png")),
             "sample.clean.png"
+        );
+    }
+
+    #[test]
+    fn handles_version_and_help_flags_and_rejects_misplaced_version_flags() {
+        assert_eq!(
+            version_line(),
+            format!("metscar-cli {}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(USAGE.contains("--version"));
+        assert!(USAGE.contains("-V"));
+
+        assert!(matches!(
+            parse_invocation(vec_s(&["--version"])),
+            Ok(Invocation::Version)
+        ));
+        assert!(matches!(
+            parse_invocation(vec_s(&["-V"])),
+            Ok(Invocation::Version)
+        ));
+        assert!(matches!(
+            parse_invocation(vec_s(&["--help"])),
+            Ok(Invocation::Help)
+        ));
+        assert!(matches!(parse_invocation(vec_s(&[])), Ok(Invocation::Help)));
+
+        // Misplaced version flags or extra arguments must fail cleanly (usage error 64).
+        assert!(parse_invocation(vec_s(&["--version", "extra"])).is_err());
+        assert!(parse_invocation(vec_s(&["-V", "photo.png"])).is_err());
+        assert!(parse_invocation(vec_s(&["inspect", "--version"])).is_err());
+        assert!(parse_invocation(vec_s(&["inspect", "photo.png", "--version"])).is_err());
+        assert!(parse_invocation(vec_s(&["inspect", "-V"])).is_err());
+        assert!(parse_invocation(vec_s(&["clean", "photo.png", "-V"])).is_err());
+    }
+
+    #[test]
+    fn reduces_nested_local_paths_to_basename_or_generic_label_in_errors() {
+        assert_eq!(
+            safe_path_label(Path::new(r"C:\Users\Alice\Private\missing_photo.png")),
+            "missing_photo.png"
+        );
+        assert_eq!(
+            safe_path_label(Path::new("/home/alice/secret_folder/report.pdf")),
+            "report.pdf"
+        );
+        assert_eq!(safe_path_label(Path::new("")), "the input file");
+        assert_eq!(safe_path_label(Path::new(".")), "the input file");
+        assert_eq!(safe_path_label(Path::new("..")), "the input file");
+        assert_eq!(safe_path_label(Path::new("/")), "the input file");
+        assert_eq!(safe_path_label(Path::new(r"C:\")), "the input file");
+
+        let err = read_input(Path::new(
+            r"C:\nonexistent_suite4_root\private_dir\missing_photo.png",
+        ));
+        let Err(msg) = err else {
+            assert!(err.is_err(), "missing nested path must fail");
+            return;
+        };
+        assert!(
+            msg.contains("missing_photo.png"),
+            "error should keep basename: {msg}"
+        );
+        assert!(
+            !msg.contains("nonexistent_suite4_root")
+                && !msg.contains("private_dir")
+                && !msg.contains(r"C:\"),
+            "error must not leak full local directory path: {msg}"
         );
     }
 }

@@ -980,10 +980,11 @@ function AppShell({
                 </h1>
                 <p
                   data-fountain-item
-                  className="mx-auto mt-6 max-w-[58ch] text-[16.5px] leading-[1.7] text-[var(--ink-2)]"
+                  className="mx-auto mt-6 max-w-[62ch] text-[16.5px] leading-[1.7] text-[var(--ink-2)]"
                 >
-                  MetScar X-Rays JPEG, PNG, PDF, DOCX and text files strictly inside your browser, strips hidden
-                  metadata into a new copy, and re-scans every output before offering a download.
+                  MetScar X-Rays 12 formats — JPEG, PNG, PDF, DOCX, TXT, MP3, M4A, WAV, FLAC, OGG/Opus,
+                  MP4/MOV/M4V, and WebM/MKV — strictly inside your browser, strips hidden metadata into a new
+                  copy, and re-scans every output before offering a download.
                 </p>
                 <div className="mt-8 flex flex-wrap justify-center gap-3">
                   <button
@@ -1007,7 +1008,7 @@ function AppShell({
               </div>
               <dl className="relative mx-auto mt-14 grid max-w-[880px] grid-cols-2 gap-x-6 gap-y-6 text-left font-mono-d lg:grid-cols-4">
                 {[
-                  ["01 / Formats", "JPEG · PNG · PDF · DOCX · TXT"],
+                  ["01 / Formats", "12 formats · JPEG, PNG, PDF, DOCX, Audio, Video & TXT"],
                   ["02 / Engine", "Pure Rust in a Web Worker"],
                   ["03 / Proof", "Re-scanned before download"],
                   ["04 / Uploads", "None. 0 bytes leave this tab"],
