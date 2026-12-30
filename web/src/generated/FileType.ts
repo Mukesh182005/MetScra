@@ -3,4 +3,4 @@
 /**
  * File type detected from the file's bytes (never from its name).
  */
-export type FileType = "jpeg" | "png" | "pdf" | "docx" | "text" | "unknown";
+export type FileType = "jpeg" | "png" | "pdf" | "docx" | "text" | "mp3" | "m4a" | "wav" | "flac" | "ogg" | "unknown";

@@ -123,9 +123,9 @@ export const TOOL_SUITES: ToolSuiteDef[] = [
     accepts: ".mp3,.m4a,.wav,.flac,.ogg,.opus,audio/*",
     summary: "Lossless tag inspection, stripping & editing across ID3v1/v2, APE, RIFF INFO/bext, Vorbis Comments & M4A ilst.",
     options: [
-      { id: "audio-viewer", label: "Metadata Viewer", desc: "Inspect ID3v1/v2/APE, WAV INFO/bext/iXML, FLAC Vorbis/Picture, OGG/Opus tags & M4A ilst atoms.", live: false, phaseNote: "Phase D — Audio Engine" },
-      { id: "audio-remover", label: "Metadata Remover", desc: "Losslessly strip all audio tags & cover art across MP3, M4A, WAV, FLAC & OGG (audio frames untouched).", live: false, phaseNote: "Phase D — Audio Engine" },
-      { id: "audio-editor", label: "Metadata Editor", desc: "Edit Title, Artist, Album, Track, Year, Genre, Composer, Comment & cover art into name.edited.<ext>.", live: false, phaseNote: "Phase D — Audio Engine" },
+      { id: "audio-viewer", label: "Metadata Viewer", desc: "Inspect ID3v1/v2/APE, WAV INFO/bext/iXML, FLAC Vorbis/Picture, OGG/Opus tags & M4A ilst atoms.", live: true },
+      { id: "audio-remover", label: "Metadata Remover", desc: "Losslessly strip all audio tags & cover art across MP3, M4A, WAV, FLAC & OGG (audio frames untouched).", live: true },
+      { id: "audio-editor", label: "Metadata Editor", desc: "Edit Title, Artist, Album, Track, Year, Genre, Composer, Comment & cover art into name.edited.<ext>.", live: true },
     ],
   },
   {

@@ -48,6 +48,16 @@ export function fileTypeLabel(ft: FileType): string {
       return "Word document (DOCX)";
     case "text":
       return "Plain text";
+    case "mp3":
+      return "MP3 audio";
+    case "m4a":
+      return "M4A audio";
+    case "wav":
+      return "WAV audio";
+    case "flac":
+      return "FLAC audio";
+    case "ogg":
+      return "OGG / Opus audio";
     case "unknown":
       return "Unknown format";
   }
@@ -65,6 +75,16 @@ export function mimeForType(ft: FileType): string {
       return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     case "text":
       return "text/plain;charset=utf-8";
+    case "mp3":
+      return "audio/mpeg";
+    case "m4a":
+      return "audio/mp4";
+    case "wav":
+      return "audio/wav";
+    case "flac":
+      return "audio/flac";
+    case "ogg":
+      return "audio/ogg";
     case "unknown":
       return "application/octet-stream";
   }

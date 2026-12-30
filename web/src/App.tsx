@@ -417,9 +417,15 @@ function AppShell({
                 ? "pdf"
                 : report.file_type === "docx"
                   ? "docs"
-                  : report.file_type === "text"
-                    ? "text"
-                    : null;
+                  : report.file_type === "mp3" ||
+                      report.file_type === "m4a" ||
+                      report.file_type === "wav" ||
+                      report.file_type === "flac" ||
+                      report.file_type === "ogg"
+                    ? "audio"
+                    : report.file_type === "text"
+                      ? "text"
+                      : null;
           if (detectedCat && detectedCat !== toolCategory) {
             setToolCategory(detectedCat);
             setToolOption(

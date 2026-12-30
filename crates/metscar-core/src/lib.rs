@@ -107,6 +107,19 @@ pub fn inspect_with_options(bytes: &[u8], file_name: &str, options: &CleanOption
                 report.status = Some(Status::Error);
             }
         },
+        ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
+            match formats::audio::inspect(bytes, ft) {
+                Ok(ins) => {
+                    report.before = ins.findings;
+                    report.warnings.extend(ins.warnings);
+                    report.details_before = Some(ins.details);
+                }
+                Err(e) => {
+                    report.errors.push(e);
+                    report.status = Some(Status::Error);
+                }
+            }
+        }
         other => {
             report.errors.push(not_supported_yet(other));
             report.status = Some(Status::Error);
@@ -148,6 +161,9 @@ pub fn clean(bytes: &[u8], file_name: &str, options: &CleanOptions) -> CleanOutc
         FileType::Docx => clean_docx(bytes, report),
         FileType::Text => clean_text(bytes, report, options),
         FileType::Pdf => clean_pdf(bytes, report, options),
+        ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
+            clean_audio(bytes, ft, report)
+        }
         other => {
             report.errors.push(not_supported_yet(other));
             let status = verify::decide_status(false, &report.errors, &[], false);
@@ -507,6 +523,9 @@ pub fn edit(bytes: &[u8], file_name: &str, patch: &MetadataEditPatch) -> CleanOu
         ),
         FileType::Pdf => edit_pdf(bytes, report, patch),
         FileType::Docx => edit_docx(bytes, report, patch),
+        ft @ (FileType::Mp3 | FileType::M4a | FileType::Wav | FileType::Flac | FileType::Ogg) => {
+            edit_audio(bytes, ft, report, patch)
+        }
         other => {
             report.errors.push(format!(
                 "Metadata editing for {} files is not supported yet.",
@@ -717,6 +736,136 @@ fn edit_docx(bytes: &[u8], mut report: Report, patch: &MetadataEditPatch) -> Cle
         &report.errors,
         !report.warnings.is_empty() || has_non_removable_risk,
     );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(edited.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn clean_audio(bytes: &[u8], file_type: FileType, mut report: Report) -> CleanOutcome {
+    let before_scan = match formats::audio::inspect(bytes, file_type) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let cleaned = match formats::audio::clean(bytes, file_type) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.warnings.extend(cleaned.warnings);
+
+    let after_scan = match formats::audio::inspect(&cleaned.bytes, file_type) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(format!("Verification re-scan failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+
+    if let Err(e) = verify::check_no_added_document_metadata(&report.before, &after_scan.findings) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_status(
+        true,
+        &report.errors,
+        &report.after,
+        !report.warnings.is_empty(),
+    );
+    report.status = Some(status);
+
+    CleanOutcome {
+        output: if status.allows_download() {
+            Some(cleaned.bytes)
+        } else {
+            None
+        },
+        report,
+    }
+}
+
+fn edit_audio(
+    bytes: &[u8],
+    file_type: FileType,
+    mut report: Report,
+    patch: &MetadataEditPatch,
+) -> CleanOutcome {
+    let before_scan = match formats::audio::inspect(bytes, file_type) {
+        Ok(s) => s,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.before = before_scan.findings;
+    report.details_before = Some(before_scan.details);
+
+    let edited = match formats::audio::edit(bytes, file_type, patch) {
+        Ok(c) => c,
+        Err(e) => {
+            report.errors.push(e);
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+    report.warnings.extend(edited.warnings);
+
+    let after_scan = match formats::audio::inspect(&edited.bytes, file_type) {
+        Ok(s) => s,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("Verification re-scan after edit failed: {e}"));
+            report.status = Some(Status::Error);
+            return CleanOutcome {
+                report,
+                output: None,
+            };
+        }
+    };
+
+    if let Err(e) = verify::verify_edit(patch, None, &after_scan.findings, None) {
+        report.errors.push(e);
+    }
+
+    report.after = after_scan.findings;
+    report.details_after = Some(after_scan.details);
+    let status = verify::decide_edit_status(true, &report.errors, !report.warnings.is_empty());
     report.status = Some(status);
 
     CleanOutcome {

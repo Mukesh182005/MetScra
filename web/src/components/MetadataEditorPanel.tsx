@@ -104,11 +104,23 @@ const SCHEMAS: Record<
   audio: {
     title: "Lossless Audio Tag Editor",
     accept: ".mp3,.m4a,.wav,.flac,.ogg,.opus,audio/*",
-    formatLabel: "Audio",
+    formatLabel: "MP3, M4A, WAV, FLAC, or OGG",
     extHint: "mp3 / m4a / wav / flac / ogg",
-    supportedTypes: [],
-    stripNote: "Strips unedited tags while leaving audio payload frames untouched.",
-    fields: [],
+    supportedTypes: ["mp3", "m4a", "wav", "flac", "ogg"],
+    stripNote: "Strips unedited tags & cover art while leaving raw audio frames bit-identical.",
+    fields: [
+      { key: "title", label: "Title", placeholder: "e.g. Dawn Field Recording", hint: "Track title", matchFields: ["title"] },
+      { key: "artist", label: "Artist", placeholder: "e.g. Field Ensemble", hint: "Track artist", matchFields: ["artist"] },
+      { key: "album", label: "Album", placeholder: "e.g. Acoustic Notes", hint: "Album title", matchFields: ["album"] },
+      { key: "album_artist", label: "Album Artist", placeholder: "e.g. Various Artists", hint: "Album artist", matchFields: ["album artist"] },
+      { key: "track", label: "Track #", placeholder: "e.g. 1", hint: "Track number", matchFields: ["track"] },
+      { key: "year", label: "Year", placeholder: "e.g. 2026", hint: "Recording year", matchFields: ["year"] },
+      { key: "genre", label: "Genre", placeholder: "e.g. Field Recording", hint: "Genre", matchFields: ["genre"] },
+      { key: "composer", label: "Composer", placeholder: "e.g. Studio Desk", hint: "Composer", matchFields: ["composer"] },
+      { key: "copyright", label: "Copyright", placeholder: "e.g. © 2026 Studio", hint: "Copyright", matchFields: ["copyright"] },
+      { key: "encoder", label: "Encoder", placeholder: "e.g. FLAC 1.4", hint: "Encoder software", matchFields: ["encoder"] },
+      { key: "comment", label: "Comment", placeholder: "Optional audio notes", hint: "Comment tag", wide: true, matchFields: ["comment"] },
+    ],
   },
   video: {
     title: "Lossless Video Metadata Editor",
@@ -181,6 +193,7 @@ export function MetadataEditorPanel({
   const [initialValues, setInitialValues] = useState<Record<string, string>>(() => extractInitialFields(kind, report));
   const [customRows, setCustomRows] = useState<{ id: number; key: string; value: string }[]>([]);
   const [stripOtherTags, setStripOtherTags] = useState(true);
+  const [stripCoverArt, setStripCoverArt] = useState(true);
   const nextRowId = useRef(1);
 
   const reportKey = `${kind}:${report ? `${report.file_name}:${report.size}:${report.before.length}` : ""}`;
@@ -215,7 +228,7 @@ export function MetadataEditorPanel({
     }
     onEdit({
       strip_other_tags: stripOtherTags,
-      strip_cover_art: false,
+      strip_cover_art: kind === "audio" || kind === "video" ? stripCoverArt : false,
       fields,
       custom_fields,
     });
@@ -485,7 +498,7 @@ export function MetadataEditorPanel({
                 )}
               </div>
 
-              <div className="mt-5 rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
+              <div className="mt-5 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
                 <label className="flex cursor-pointer items-start gap-3">
                   <input
                     type="checkbox"
@@ -499,6 +512,20 @@ export function MetadataEditorPanel({
                     add or clear only the individual fields you change above.
                   </span>
                 </label>
+                {(kind === "audio" || kind === "video") && (
+                  <label className="flex cursor-pointer items-start gap-3 border-t border-[var(--line)] pt-3">
+                    <input
+                      type="checkbox"
+                      data-testid="edit-strip-cover-checkbox"
+                      checked={stripCoverArt}
+                      onChange={(e) => setStripCoverArt(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--vermilion)]"
+                    />
+                    <span className="text-[13px] leading-relaxed text-[var(--ink)]">
+                      <strong>Remove embedded cover artwork</strong> (APIC / PICTURE / covr)
+                    </span>
+                  </label>
+                )}
               </div>
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">

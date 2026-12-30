@@ -78,6 +78,35 @@ fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
     if bytes.starts_with(PNG_MAGIC) {
         return Ok(FileType::Png);
     }
+    if bytes.starts_with(b"fLaC") {
+        return Ok(FileType::Flac);
+    }
+    if bytes.starts_with(b"OggS") {
+        return Ok(FileType::Ogg);
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+        return Ok(FileType::Wav);
+    }
+    if bytes.len() >= 12 && bytes.get(4..8) == Some(b"ftyp") {
+        if let Some(brand) = bytes.get(8..12) {
+            if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
+                return Ok(FileType::M4a);
+            }
+        }
+    }
+    if bytes.starts_with(b"ID3") {
+        return Ok(FileType::Mp3);
+    }
+    // Check UTF-16 BOM text BEFORE raw MPEG sync because UTF-16 LE BOM (0xFF 0xFE)
+    // shares the top 11 sync bits with an MPEG frame header!
+    if (bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]))
+        && text_encoding(bytes).is_some()
+    {
+        return Ok(FileType::Text);
+    }
+    if is_mpeg_audio_sync(bytes) {
+        return Ok(FileType::Mp3);
+    }
     let head = bytes.get(..bytes.len().min(PDF_HEADER_SEARCH)).unwrap_or(bytes);
     if find(head, PDF_MAGIC).is_some() {
         return Ok(FileType::Pdf);
@@ -95,8 +124,20 @@ fn sniff(bytes: &[u8]) -> Result<FileType, DetectError> {
         return Ok(FileType::Text);
     }
     Err(DetectError::Unsupported(
-        "the content does not match JPEG, PNG, PDF, DOCX or text.".into(),
+        "the content does not match JPEG, PNG, PDF, DOCX, audio or text.".into(),
     ))
+}
+
+fn is_mpeg_audio_sync(bytes: &[u8]) -> bool {
+    let Some(&[b0, b1, b2, _]) = bytes.get(..4).and_then(|s| s.as_array::<4>()) else {
+        return false;
+    };
+    let sync = b0 == 0xFF && (b1 & 0xE0) == 0xE0;
+    let valid_version = (b1 & 0x18) != 0x08;
+    let valid_layer = (b1 & 0x06) != 0x00;
+    let valid_bitrate = (b2 & 0xF0) != 0xF0;
+    let valid_rate = (b2 & 0x0C) != 0x0C;
+    sync && valid_version && valid_layer && valid_bitrate && valid_rate
 }
 
 /// A DOCX is a zip that contains both `[Content_Types].xml` and `word/document.xml`.
@@ -182,6 +223,11 @@ fn type_from_extension(file_name: &str) -> Option<FileType> {
         "pdf" => Some(FileType::Pdf),
         "docx" => Some(FileType::Docx),
         "txt" | "text" | "md" | "csv" | "log" => Some(FileType::Text),
+        "mp3" => Some(FileType::Mp3),
+        "m4a" | "m4b" | "m4p" => Some(FileType::M4a),
+        "wav" | "wave" => Some(FileType::Wav),
+        "flac" => Some(FileType::Flac),
+        "ogg" | "oga" | "opus" => Some(FileType::Ogg),
         _ => None,
     }
 }

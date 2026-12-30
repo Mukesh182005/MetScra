@@ -47,6 +47,11 @@ pub enum FileType {
     Pdf,
     Docx,
     Text,
+    Mp3,
+    M4a,
+    Wav,
+    Flac,
+    Ogg,
     Unknown,
 }
 
@@ -58,6 +63,11 @@ impl FileType {
             FileType::Pdf => "PDF document",
             FileType::Docx => "Word document (DOCX)",
             FileType::Text => "Text file",
+            FileType::Mp3 => "MP3 audio",
+            FileType::M4a => "M4A audio",
+            FileType::Wav => "WAV audio",
+            FileType::Flac => "FLAC audio",
+            FileType::Ogg => "OGG / Opus audio",
             FileType::Unknown => "Unknown",
         }
     }
@@ -70,6 +80,11 @@ impl FileType {
             FileType::Pdf => "pdf",
             FileType::Docx => "docx",
             FileType::Text => "txt",
+            FileType::Mp3 => "mp3",
+            FileType::M4a => "m4a",
+            FileType::Wav => "wav",
+            FileType::Flac => "flac",
+            FileType::Ogg => "ogg",
             FileType::Unknown => "bin",
         }
     }
