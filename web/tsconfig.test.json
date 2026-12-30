@@ -12,5 +12,13 @@
     "isolatedModules": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src/**/*.test.ts", "src/lib/**/*.ts", "src/generated/**/*.ts", "src/wasm/**/*.d.ts", "vite.config.ts"]
+  "include": [
+    "src/**/*.test.ts",
+    "src/lib/**/*.ts",
+    "src/generated/**/*.ts",
+    "src/wasm/**/*.d.ts",
+    "e2e/**/*.ts",
+    "playwright.config.ts",
+    "vite.config.ts"
+  ]
 }
