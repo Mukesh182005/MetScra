@@ -1,5 +1,7 @@
 # MetScar
 
+[![CI](https://github.com/Mukesh182005/MetScra/actions/workflows/ci.yml/badge.svg)](https://github.com/Mukesh182005/MetScra/actions/workflows/ci.yml)
+
 Inspect, clean, sanitize, and edit metadata across **12 file formats** (**JPEG, PNG, PDF, DOCX, MP3, M4A, WAV, FLAC, OGG/Opus, MP4/MOV/M4V, WebM/MKV, and plain text**), plus audit local HTML markup and AI-written/humanized prose — 100% offline inside your browser.
 
 - **All file processing runs inside your browser** via a pure Rust engine compiled to WebAssembly inside a Web Worker. Files are never uploaded.
@@ -58,22 +60,31 @@ Native test wrapper (dev only)
 
 ## Local Setup & Running
 
-### Prerequisites
+### Pinned Tool Versions
 
-- **Rust** (stable toolchain + `wasm32-unknown-unknown` target + `clippy`)
-- **`wasm-pack`** (`>= 0.13`)
-- **Node.js** (`>= 20`) & **npm**
-- **Python** (`>= 3.10`) & **ExifTool** (`>= 12`, for the development verification suite only)
+MetScar pins its development and CI toolchains for reproducible builds:
+
+| Tool | Pinned Version | Source of Truth |
+|---|---|---|
+| **Rust** (`minimal` + `rustfmt`, `clippy`, `wasm32-unknown-unknown`) | `1.101.0` | `rust-toolchain.toml` |
+| **Node.js** | `22.12.0` (`>=22.12.0`) | `.nvmrc`, `web/package.json` |
+| **npm** | `11.6.0` (`>=11.0.0`) | `web/package.json` (`packageManager`) |
+| **Python** (dev verifier only) | `3.13.7` | `.python-version`, `verify/requirements.lock.txt` |
+| **`wasm-pack`** | `0.15.2` | `.github/workflows/ci.yml` |
+| **`wasm-bindgen-cli`** | `0.2.131` (matches `Cargo.lock`) | `.github/workflows/ci.yml` |
+| **`wasm-opt` / Binaryen** | `version_130` (SHA-256 verified in CI) | `.github/workflows/ci.yml` |
+| **Playwright** | `1.66.1` | `web/package-lock.json` |
+| **ExifTool** (dev verifier only) | `>= 12` (local `13.71`, CI `libimage-exiftool-perl`) | System package |
 
 ### Build & Run Locally
 
 ```bash
 # 1. Generate shared TypeScript types (ts-export feature) & run Rust unit + fuzz tests
-cargo test --workspace --all-features
+cargo test --workspace --all-features --locked
 
-# 2. Build the WebAssembly package into web/src/wasm/
+# 2. Install web dependencies from lockfile and build WebAssembly into web/src/wasm/
 cd web
-npm install
+npm ci
 npm run wasm
 
 # 3. Start the local dev server (binds to 127.0.0.1)
@@ -84,17 +95,24 @@ npm run build
 npm run preview
 ```
 
-### Run All Verification Suites
+### Run All Verification Suites (Mirrors CI)
 
 ```bash
-# Rust lints (forbids unsafe, unwrap, expect, panic, unchecked indexing) & tests
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace
-cargo test --workspace --all-features
+# Rust formatting, clippy, tests, rustdoc, and release build
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+cargo build --workspace --release --locked
 
-# Web unit/Wasm tests + offline Chrome E2E tests (assert zero network requests)
+# WebAssembly build, web lint, typecheck, Vitest unit/WASM tests, Vite build, and Playwright E2E + CSP check
 cd web
+npm ci
+npm run wasm
+npm run lint
+npm run typecheck
 npm test
+npm run build
 npm run test:e2e
 
 # Independent Python verification (Pillow, ExifTool, pikepdf, python-docx, mutagen)
@@ -105,16 +123,34 @@ pip install -r requirements.lock.txt
 pytest -v
 ```
 
+### Updating the Pinned Rust Toolchain Safely
+
+1. Update `channel` in `rust-toolchain.toml` and `RUST_VERSION` in `.github/workflows/ci.yml` together.
+2. Run the full Rust and WASM verification suite locally:
+   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`, `cargo build --workspace --release --locked`, and `cd web && npm run wasm && npm test`.
+3. Open a pull request so every CI check (including both Ubuntu and Windows Rust jobs, WASM/Playwright E2E, and the Python verifier) validates the new toolchain before merging to `main`.
+
 ### Static Hosting & Security Headers
 
-`web/dist/` is a self-contained static site (HTML, JS, CSS, `.wasm`, and `_headers`) that can be deployed to any static host. Configure your host to send the headers in [web/public/_headers](file:///C:/Users/Asus/OneDrive/Desktop/MetaScraper/web/public/_headers):
+`web/dist/` is a self-contained static site (HTML, JS, CSS, `.wasm`, and `_headers`) that can be deployed to any static host. Configure your host to send the security and cache headers in `web/public/_headers`:
 
 ```text
-Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
-X-Content-Type-Options: nosniff
-Referrer-Policy: no-referrer
-Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
-Cross-Origin-Opener-Policy: same-origin
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()
+  Cross-Origin-Opener-Policy: same-origin
+
+/
+  Cache-Control: no-cache, must-revalidate
+
+/index.html
+  Cache-Control: no-cache, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
 ```
 
 ---

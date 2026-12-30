@@ -1,0 +1,7 @@
+# Repository code owners (verified from git remote: github.com/Mukesh182005/MetScra)
+* @Mukesh182005
+/.github/ @Mukesh182005
+/crates/ @Mukesh182005
+/web/public/_headers @Mukesh182005
+/rust-toolchain.toml @Mukesh182005
+/SECURITY.md @Mukesh182005
