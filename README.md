@@ -585,7 +585,11 @@ Verify the SHA-256 hash against `SHA256SUMS.txt` (`sha256sum -c` on Linux or `Ge
 </p>
 
 <div align="center">
-  <img src="docs/assets/readme/logo-mark.svg" alt="MetScar logo mark" width="36" height="36" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/logo-mark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/logo-mark-light.svg" />
+    <img src="docs/assets/readme/logo-mark-light.svg" alt="MetScar MS fingerprint monogram" width="44" height="44" />
+  </picture>
   <br />
   <strong>MetScar</strong>
   <br />
