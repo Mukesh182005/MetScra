@@ -18,6 +18,7 @@
     "src/worker/client.ts",
     "src/worker/protocol.ts",
     "src/worker/transfer.ts",
+    "src/worker/validate.ts",
     "src/generated/**/*.ts",
     "src/wasm/**/*.d.ts",
     "e2e/**/*.ts",

@@ -9,15 +9,32 @@ import init, {
   version,
 } from "../wasm/metscar_wasm.js";
 import { MAX_FILE_BYTES } from "../lib/status";
-import type { WorkerRequest, WorkerResponse } from "./protocol";
+import type { WorkerResponse } from "./protocol";
 import { toTransferableArrayBuffer } from "./transfer";
+import { isAllowedWorkerOrigin, parseWorkerRequest } from "./validate";
 
 const ready = init();
 const MAX_AI_TEXT_BYTES = 2 * 1024 * 1024;
 
-self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
-  const msg = ev.data;
+self.onmessage = async (ev: MessageEvent<unknown>) => {
   const scope = self as unknown as DedicatedWorkerGlobalScope;
+  // DedicatedWorker MessageEvent.origin is "" per the HTML spec; reject any non-empty foreign origin.
+  if (ev.origin !== "" && ev.origin !== self.location.origin) {
+    return;
+  }
+  if (!isAllowedWorkerOrigin(ev.origin, self.location.origin)) {
+    return;
+  }
+
+  const parsed = parseWorkerRequest(ev.data);
+  if (!parsed.ok) {
+    if (parsed.id !== null) {
+      scope.postMessage({ id: parsed.id, ok: false, error: parsed.error } satisfies WorkerResponse);
+    }
+    return;
+  }
+
+  const msg = parsed.request;
   try {
     await ready;
     const engineVersion = version();
