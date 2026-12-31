@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, Menu, RotateCcw, TriangleAlert, X } from "lucide-r
 import { Faq, Label } from "./components/EditorialUI";
 import { HomeDropzoneCard } from "./components/HomeDropzoneCard";
 import { InspectorCard, RecentCard, SamplesList } from "./components/InspectorSidebar";
+import { MetScarLogo } from "./components/MetScarLogo";
 import { RouteErrorBoundary, RouteSkeletonFallback } from "./components/RouteBoundary";
 import { ThemeToggleSwitch } from "./components/ThemeToggleSwitch";
 import type { AiCleanOptions } from "./generated/AiCleanOptions";
@@ -1065,15 +1066,9 @@ function AppShell({
             type="button"
             onClick={(e) => navigate("home", e.currentTarget)}
             aria-label="MetScar — home"
-            className="flex shrink-0 items-center gap-2.5 text-[21px] font-extrabold tracking-[-0.03em]"
+            className="flex shrink-0 items-center gap-2 text-[21px] font-extrabold tracking-[-0.03em]"
           >
-            <span
-              aria-hidden="true"
-              className="relative flex h-7 w-7 items-center justify-center rounded-[9px] bg-[var(--ink)]"
-            >
-              <span className="h-2.5 w-2.5 rounded-full border-2 border-[var(--paper)]" />
-              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--vermilion)] ring-2 ring-[var(--paper)]" />
-            </span>
+            <MetScarLogo size={36} variant="full" className="shrink-0" />
             <span>
               Met<span className="serif-accent font-medium text-[var(--vermilion)]">Scar</span>
             </span>
