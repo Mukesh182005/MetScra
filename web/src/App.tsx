@@ -1036,14 +1036,9 @@ function AppShell({
             boot ? "opacity-100" : "opacity-0"
           }`}
         >
-          <p className="flex items-center gap-2.5 text-[30px] font-extrabold tracking-[-0.03em]">
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-[11px] bg-[var(--ink)]">
-              <span className="h-3 w-3 rounded-full border-2 border-[var(--paper)]" />
-              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--vermilion)] ring-2 ring-[var(--paper)]" />
-            </span>
-            <span>
-              Met<span className="serif-accent font-medium text-[var(--vermilion)]">Scar</span>
-            </span>
+          <p className="flex items-center gap-3.5 text-[36px] font-extrabold tracking-[-0.03em] text-[var(--ink)]">
+            <MetScarLogo size={54} variant="full" className="shrink-0" />
+            <span>MetScar</span>
           </p>
           <div className="mt-7 h-[2px] w-44 overflow-hidden rounded-full bg-[var(--line)]">
             <div className="boot-line h-full w-full bg-[var(--vermilion)]" />
@@ -1069,9 +1064,7 @@ function AppShell({
             className="flex shrink-0 items-center gap-2 text-[21px] font-extrabold tracking-[-0.03em]"
           >
             <MetScarLogo size={36} variant="full" className="shrink-0" />
-            <span>
-              Met<span className="serif-accent font-medium text-[var(--vermilion)]">Scar</span>
-            </span>
+            <span className="text-[var(--ink)]">MetScar</span>
           </button>
 
           <nav
@@ -1145,17 +1138,9 @@ function AppShell({
         >
           <div className="mx-auto flex min-h-full max-w-[1220px] flex-col px-5 pb-10 sm:px-8">
             <div className="flex items-center justify-between py-3">
-              <span className="flex items-center gap-2.5 text-[19px] font-extrabold tracking-[-0.03em]">
-                <span
-                  aria-hidden="true"
-                  className="relative flex h-7 w-7 items-center justify-center rounded-[9px] bg-[var(--ink)]"
-                >
-                  <span className="h-2.5 w-2.5 rounded-full border-2 border-[var(--paper)]" />
-                  <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--vermilion)] ring-2 ring-[var(--paper)]" />
-                </span>
-                <span>
-                  Met<span className="serif-accent font-medium text-[var(--vermilion)]">Scar</span>
-                </span>
+              <span className="flex items-center gap-2.5 text-[19px] font-extrabold tracking-[-0.03em] text-[var(--ink)]">
+                <MetScarLogo size={34} variant="full" className="shrink-0" />
+                <span>MetScar</span>
               </span>
               <button
                 type="button"
@@ -1698,17 +1683,9 @@ function AppShell({
         <div className="mx-auto max-w-[1220px] px-5 pt-16 sm:px-8">
           <div className="grid gap-12 border-b border-[var(--line)] pb-14 md:grid-cols-12">
             <div className="md:col-span-4">
-              <p className="flex items-center gap-2.5 text-[20px] font-extrabold tracking-[-0.03em]">
-                <span
-                  aria-hidden="true"
-                  className="relative flex h-7 w-7 items-center justify-center rounded-[9px] bg-[var(--ink)]"
-                >
-                  <span className="h-2.5 w-2.5 rounded-full border-2 border-[var(--paper)]" />
-                  <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--vermilion)] ring-2 ring-[var(--paper)]" />
-                </span>
-                <span>
-                  Met<span className="serif-accent font-medium text-[var(--vermilion)]">Scar</span>
-                </span>
+              <p className="flex items-center gap-2.5 text-[20px] font-extrabold tracking-[-0.03em] text-[var(--ink)]">
+                <MetScarLogo size={34} variant="full" className="shrink-0" />
+                <span>MetScar</span>
               </p>
               <p className="mt-4 max-w-[36ch] text-[13.5px] leading-[1.8] text-[var(--ink-2)]">
                 Offline File X-Ray &amp; Metadata Cleaner powered by Rust + WebAssembly. Files never leave your device.
