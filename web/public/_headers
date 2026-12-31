@@ -1,25 +1,30 @@
-# Cloudflare Pages security and cache headers for MetScar (100% offline Rust/WASM SPA).
-# Comments start with # per Cloudflare Pages _headers syntax.
-# Note: HSTS is intentionally omitted until a custom HTTPS-only hosting domain is finalized.
+# Cloudflare Workers Static Assets security & cache headers for MetScar (100% offline Rust/WASM SPA).
+# Note: Strict-Transport-Security (HSTS) is intentionally omitted until a custom HTTPS-only domain is finalized.
 
 /*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()
-  Cross-Origin-Opener-Policy: same-origin
 
 # SPA entry documents must revalidate so clients always resolve fresh hashed asset bundles.
 /
-  Cache-Control: no-cache, must-revalidate
+  Cache-Control: public, max-age=0, must-revalidate
 
 /index.html
-  Cache-Control: no-cache, must-revalidate
+  Cache-Control: public, max-age=0, must-revalidate
 
-# Content-hashed build assets and self-hosted fonts are immutable for one year.
+# Content-hashed Vite bundles (JS, CSS, Web Worker, and WASM binary) are safe to cache immutably.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Unhashed self-hosted fonts use bounded caching without immutable.
 /fonts/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400
+
+# Prevent search indexing on workers.dev preview URLs.
+https://:version.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex

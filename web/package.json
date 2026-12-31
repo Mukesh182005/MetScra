@@ -16,7 +16,11 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "lint": "oxlint --react-plugin --deny-warnings --ignore-pattern \"src/wasm/**\" --ignore-pattern \"src/generated/**\" src e2e",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "cf:dev": "npm run build && wrangler dev",
+    "cf:dry-run": "npm run wasm && npm run build && wrangler deploy --dry-run",
+    "cf:preview": "npm run wasm && npm run build && wrangler versions upload",
+    "cf:deploy": "npm run wasm && npm run build && wrangler deploy"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",
@@ -35,6 +39,10 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "4.172.1"
+  },
+  "overrides": {
+    "ws": "8.23.4"
   }
 }

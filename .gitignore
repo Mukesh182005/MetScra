@@ -6,6 +6,11 @@ web/dist/
 web/test-results/
 web/playwright-report/
 *.tsbuildinfo
+# Cloudflare Wrangler local state & secrets
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 # wasm-pack output (rebuilt by `npm run wasm`)
 web/src/wasm/
 # Python

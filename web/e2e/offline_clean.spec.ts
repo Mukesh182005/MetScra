@@ -909,9 +909,10 @@ test("enforces _headers CSP & security headers across all routes with zero viola
   expect(rootHeaders["X-Frame-Options"]).toBe("DENY");
   expect(rootHeaders["Referrer-Policy"]).toBe("no-referrer");
   expect(rootHeaders["Cross-Origin-Opener-Policy"]).toBe("same-origin");
-  expect(rootHeaders["Cache-Control"]).toContain("no-cache");
+  expect(rootHeaders["Cross-Origin-Embedder-Policy"]).toBe("require-corp");
+  expect(rootHeaders["Cache-Control"]).toContain("must-revalidate");
   expect(assetHeaders["Cache-Control"]).toContain("immutable");
-  expect(fontHeaders["Cache-Control"]).toContain("immutable");
+  expect(fontHeaders["Cache-Control"]).not.toContain("immutable");
 
   const cspViolations: string[] = [];
   const consoleErrors: string[] = [];
