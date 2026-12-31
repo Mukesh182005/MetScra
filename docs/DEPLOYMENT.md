@@ -40,16 +40,43 @@ npm run cf:dry-run
 
 ---
 
-## 2. First Deployment (Manual via Wrangler, `workers.dev`, Free Plan)
+## 2. Automatic Deployment via Cloudflare Workers Builds (GitHub)
 
-**The first deployment will be run manually from your computer using Wrangler** (see Section 3 for why Cloudflare Workers Builds Git auto-deployment is not ready yet).
+Cloudflare Workers Builds can deploy MetScar automatically whenever a commit is pushed or merged into `main`. Because `web/src/wasm/` is gitignored and compiled from `crates/metscar-wasm`, the build uses `scripts/cloudflare-build.sh` to install the pinned Rust toolchain (`rust-toolchain.toml` + `wasm32-unknown-unknown`) and checksum-verified `wasm-pack 0.15.2` before running `npm ci`, `npm run wasm`, and `npm run build`.
+
+### Cloudflare Workers Builds Settings
+
+Configure these exact values on the existing **`metscar`** Worker in **Cloudflare Dashboard → Workers & Pages → `metscar` → Settings → Builds**:
+
+| Dashboard Field | Value |
+|---|---|
+| **Existing Worker** | `metscar` |
+| **Repository** | `Mukesh182005/MetScra` |
+| **Production branch** | `main` |
+| **Root directory** | Repository root (leave blank / `/`) |
+| **Build command** | `bash scripts/cloudflare-build.sh` |
+| **Deploy command** | `cd web && npx --no-install wrangler deploy` |
+| **Preview builds** | Off initially |
+| **Build variable** | `NODE_VERSION=22.12.0` |
+| **Build variable** | `SKIP_DEPENDENCY_INSTALL=1` |
+| **Build watch include paths** | `web/*, crates/*, Cargo.toml, Cargo.lock, rust-toolchain.toml, rust-toolchain, scripts/cloudflare-build.sh` |
+| **Build watch exclude paths** | *(empty)* |
+
+- **How production deployment works:** Merging a pull request or pushing to `main` triggers Cloudflare Workers Builds to clone the repo, run `bash scripts/cloudflare-build.sh`, and then run `cd web && npx --no-install wrangler deploy`.
+- **Failure safety:** If `scripts/cloudflare-build.sh` exits non-zero (for example, a Rust/WASM build failure, checksum mismatch, or missing `web/dist/index.html`), the deploy step does not run and **a failed build never replaces the currently live production version**.
+
+---
+
+## 3. Manual Deployment Fallback (via Wrangler)
+
+If you ever need to deploy manually from your computer (or upload a preview version while preview builds are off):
 
 1. Authenticate Wrangler locally (opens Cloudflare OAuth in your browser):
    ```bash
    cd web
    npx wrangler login
    ```
-2. Rebuild WASM, build the Vite production bundle, and deploy to your free `*.workers.dev` address:
+2. Rebuild WASM, build the Vite production bundle, and deploy:
    ```bash
    cd web
    npm run cf:deploy
@@ -61,26 +88,6 @@ npm run cf:dry-run
    ```
 
 > `cf:dry-run`, `cf:preview`, and `cf:deploy` all run `npm run wasm && npm run build` automatically before invoking Wrangler so stale or missing WASM cannot be uploaded.
-
----
-
-## 3. Cloudflare Workers Builds (Git Integration — Not Ready Yet)
-
-> **Status: Not ready yet.** Do **not** connect GitHub to Cloudflare Workers Builds yet.
->
-> **Why:** `web/src/wasm/` is gitignored and must be compiled from `crates/metscar-wasm` using Rust (`1.101.0`, `wasm32-unknown-unknown`) and `wasm-pack`. The standard Cloudflare Workers Builds runner does not pre-install Rust or `wasm-pack`, so a Git-triggered build will fail unless a custom bootstrap step installs them or builds are triggered from a Rust-capable CI runner.
-
-### Future Reference Settings (Do Not Enable Until Rust/`wasm-pack` Build Support Is Added)
-
-| Dashboard Field | Future Reference Value | Notes / Warning |
-|---|---|---|
-| **Root directory** | `web` | App `package.json` and `wrangler.jsonc` live in `web/`. |
-| **Package manager** | `npm` | Uses `web/package-lock.json`. |
-| **Build command** | `npm ci && npm run wasm && npm run build` | **Requires Rust `1.101.0` + `wasm-pack` on the build runner** (not present in default Cloudflare Workers Builds images). |
-| **Deploy command** | `npx wrangler deploy` | Publishes production to `workers.dev` (and later custom domain). |
-| **Non-production branch (Preview) command** | `npx wrangler versions upload` | Creates an isolated `https://<version>.<subdomain>.workers.dev` preview URL with `X-Robots-Tag: noindex`. |
-| **Build output directory** | `./dist` | Configured in `web/wrangler.jsonc`. |
-| **Environment variables / secrets** | None (`0` `VITE_*` variables) | No API keys or backend secrets needed. |
 
 ---
 
