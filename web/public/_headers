@@ -25,6 +25,9 @@
 /fonts/*
   Cache-Control: public, max-age=86400
 
-# Prevent search indexing on workers.dev preview URLs.
+# Prevent search indexing on workers.dev preview and fallback URLs.
 https://:version.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex
+
+https://metscar.mukeshrao1704.workers.dev/*
   X-Robots-Tag: noindex

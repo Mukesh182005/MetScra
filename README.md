@@ -13,6 +13,8 @@
 </p>
 
 <p>
+  <a href="https://metscar.mukeshmukki.tech/"><strong>Live App</strong></a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0"><strong>Download v0.1.0</strong></a>
   &nbsp;·&nbsp;
   <a href="#02--highlights"><strong>Explore Features</strong></a>
@@ -36,7 +38,7 @@
   </picture>
 </p>
 
-> **Release status:** [`v0.1.0`](https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0) is the first public release (commit `f9e08ee`). A public hosted website and custom domain are **not live yet** — run the web app locally from source, serve the signed `metscar-web-dist-v0.1.0.tar.gz` static bundle, or use the native Windows/Linux CLI.
+> **Live app & release:** Use MetScar directly at **[metscar.mukeshmukki.tech](https://metscar.mukeshmukki.tech/)** (hosted on Cloudflare Workers Static Assets; files never leave your browser), or download [`v0.1.0`](https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0) (commit `f9e08ee`) for the native Windows/Linux CLI and self-hostable `metscar-web-dist-v0.1.0.tar.gz` bundle. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for deployment details.
 
 ---
 
@@ -400,7 +402,7 @@ pytest -v
 <details>
 <summary><strong>Static Hosting &amp; Security Headers Reference (<code>web/public/_headers</code>)</strong></summary>
 
-`web/dist/` is a self-contained static bundle requiring **zero environment variables**. Hash routing (`#/inspect`, `#/tools`, etc.) works without custom SPA rewrite rules. `Strict-Transport-Security` (HSTS) and absolute canonical/OG URLs are intentionally deferred until a final HTTPS-only production domain is configured.
+`web/dist/` is a self-contained static bundle deployed to [https://metscar.mukeshmukki.tech/](https://metscar.mukeshmukki.tech/) requiring **zero environment variables**. Hash routing (`#/inspect`, `#/tools`, etc.) works without custom SPA rewrite rules. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the Cloudflare Workers Builds configuration.
 
 ```text
 /*
@@ -483,8 +485,7 @@ MetScra/
 
 ## 17 — Current Status & Roadmap
 
-- **Current release:** [`v0.1.0`](https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0) — complete offline core, 12-format inspection/cleaning, 11-format opt-in editing, local HTML scraper, offline AI-pattern audit/rewriter, native CLI, and verified supply-chain release artifacts.
-- **Pending:** Public static website deployment, custom HTTPS domain setup, absolute canonical/OG URLs, and HSTS enablement once the production domain is finalized.
+- **Current release & live deployment:** [`v0.1.0`](https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0) is published and the offline web app is live at [https://metscar.mukeshmukki.tech/](https://metscar.mukeshmukki.tech/) via Cloudflare Workers Static Assets (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 - **Planned:** Future format and tooling expansions will be tracked via [GitHub Issues](https://github.com/Mukesh182005/MetScra/issues) and documented in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -556,7 +557,7 @@ Yes. Detection inspects content magic bytes rather than trusting the filename ex
 <details>
 <summary><strong>Is the hosted website live yet?</strong></summary>
 
-Not yet. `v0.1.0` ships the prebuilt static bundle (`metscar-web-dist-v0.1.0.tar.gz`) and native Windows/Linux CLI binaries; public website deployment and custom domain configuration are planned as the next phase.
+Yes — the offline web app is live at [https://metscar.mukeshmukki.tech/](https://metscar.mukeshmukki.tech/). All file processing still runs 100% locally in your browser with zero uploads. You can also download the native Windows/Linux CLI or self-host `metscar-web-dist-v0.1.0.tar.gz` from the [`v0.1.0` release](https://github.com/Mukesh182005/MetScra/releases/tag/v0.1.0).
 
 </details>
 

@@ -93,15 +93,10 @@ If you ever need to deploy manually from your computer (or upload a preview vers
 
 ---
 
-## 4. Connecting a Custom Domain (Later)
+## 4. Production Domain & Hostnames
 
-Once your manual `workers.dev` deployment is verified:
-
-1. In **Cloudflare Dashboard → Workers & Pages → `metscar` → Settings → Domains & Routes**, add your custom domain.
-2. Confirm HTTPS works across the apex domain and any subdomains before enabling HSTS.
-3. Update `web/index.html` with the absolute `<link rel="canonical">`, `og:url`, `og:image`, and `twitter:image` URLs for your custom domain.
-4. Optionally add `Strict-Transport-Security: max-age=31536000` to `web/public/_headers` (do not enable `includeSubDomains` or `preload` until every subdomain is permanently HTTPS-only).
-5. Consider setting `"workers_dev": false` in `web/wrangler.jsonc` or keeping `X-Robots-Tag: noindex` on `workers.dev` so only the custom domain is indexed.
+- **Canonical live production domain:** `https://metscar.mukeshmukki.tech/` — connected directly to the `metscar` Worker on Cloudflare Workers Static Assets. All canonical, Open Graph, Twitter Card, JSON-LD, `robots.txt`, and `sitemap.xml` URLs point to `https://metscar.mukeshmukki.tech/`.
+- **Fallback / test hostname (non-canonical):** `https://metscar.mukeshrao1704.workers.dev/` — kept enabled (`"workers_dev": true` in `web/wrangler.jsonc`) strictly as a fallback/test hostname and marked `X-Robots-Tag: noindex` in `web/public/_headers` (alongside versioned preview URLs `https://:version.:subdomain.workers.dev/*`) so search engines index only `https://metscar.mukeshmukki.tech/`.
 
 ---
 
@@ -123,15 +118,17 @@ Because `/` and `/index.html` use `Cache-Control: public, max-age=0, must-revali
 
 ## 6. Manual Post-Deployment Verification Checklist
 
-Test the live `workers.dev` URL in **Chrome, Firefox, Safari, and mobile**:
+Test **`https://metscar.mukeshmukki.tech/`** in **Chrome, Firefox, Safari, and mobile**:
 
-- [ ] Homepage loads with zero console errors and zero CSP violations.
+- [ ] `https://metscar.mukeshmukki.tech/` loads with zero console errors and zero CSP violations (including with the JSON-LD `<script type="application/ld+json">` block).
+- [ ] View-source / DevTools confirms `<link rel="canonical" href="https://metscar.mukeshmukki.tech/" />`, `og:url`, `og:image`, and `twitter:image` (`https://metscar.mukeshmukki.tech/og-card.png`) are present and absolute.
+- [ ] `https://metscar.mukeshmukki.tech/robots.txt` returns `Sitemap: https://metscar.mukeshmukki.tech/sitemap.xml` and `https://metscar.mukeshmukki.tech/sitemap.xml` returns the canonical root URL.
+- [ ] `https://metscar.mukeshrao1704.workers.dev/` (and any preview URL `https://<version>.<subdomain>.workers.dev/`) returns `X-Robots-Tag: noindex`.
 - [ ] DevTools Network tab on Home shows `0` external requests and `0` `.wasm` / worker requests before interacting with a file or engine route.
 - [ ] Refreshing an inner route (e.g. `/inspect` or `/#/inspect`) serves the app cleanly instead of a 404.
 - [ ] DevTools Console confirms `window.crossOriginIsolated === true`.
 - [ ] Response headers on `/` include `Content-Security-Policy`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: public, max-age=0, must-revalidate`.
 - [ ] Response headers on `/assets/*.wasm` return `Content-Type: application/wasm` and `Cache-Control: public, max-age=31536000, immutable`.
-- [ ] Check a preview URL (`https://<version>.<subdomain>.workers.dev/`) for `X-Robots-Tag: noindex`.
 - [ ] Upload a synthetic test PNG/JPEG in `01 Inspect`, verify findings appear, clean in `02 Cleaner`, confirm `PASS`, and download `*.clean.*`.
 - [ ] Confirm in DevTools Network tab that no user file bytes are uploaded over the network during inspect, clean, or edit.
 - [ ] Toggle Day/Night wavy ripple and verify zero flicker and zero console errors.
