@@ -69,7 +69,7 @@ MetScar pins its development and CI toolchains for reproducible builds:
 | **Rust** (`minimal` + `rustfmt`, `clippy`, `wasm32-unknown-unknown`) | `1.101.0` | `rust-toolchain.toml` |
 | **Node.js** | `22.12.0` (`>=22.12.0`) | `.nvmrc`, `web/package.json` |
 | **npm** | `11.6.0` (`>=11.0.0`) | `web/package.json` (`packageManager`) |
-| **Python** (dev verifier only) | `3.13.7` | `.python-version`, `verify/requirements.lock.txt` |
+| **Python** (dev verifier only) | `3.13.17` | `.python-version`, `verify/requirements.lock.txt` |
 | **`wasm-pack`** | `0.15.2` | `.github/workflows/ci.yml` |
 | **`wasm-bindgen-cli`** | `0.2.131` (matches `Cargo.lock`) | `.github/workflows/ci.yml` |
 | **`wasm-opt` / Binaryen** | `version_130` (SHA-256 verified in CI) | `.github/workflows/ci.yml` |

@@ -304,7 +304,7 @@ fn read_input(path: &Path) -> Result<Vec<u8>, String> {
 /// or control characters before joining it onto `dir`.
 fn safe_output_path(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
     if file_name.is_empty()
-        || file_name.contains(['/', '\\', '\0'])
+        || file_name.contains(['/', '\\', '\0', ':'])
         || file_name.chars().any(|c| c.is_control())
     {
         return Err("Refused unsafe derived output filename.".into());
