@@ -115,7 +115,7 @@ function AppShell({
   menuOpen: boolean;
   setMenuOpen: (open: boolean) => void;
 }) {
-  const { page, activeNavPage, navTick, navigateWithFountain, registerNavElement, stageRef } =
+  const { page, activeNavPage, unknownRoute, navTick, navigateWithFountain, registerNavElement, stageRef } =
     useFountainNavigation();
   const navigate = navigateWithFountain;
 
@@ -1622,6 +1622,12 @@ function AppShell({
                 (() => {
                   const DocsComp = ROUTE_ENTRIES.docs.getResolved() ?? ROUTE_ENTRIES.docs.Lazy;
                   return <DocsComp activeTab={docsTab} onChangeTab={setDocsTab} navigate={navigate} />;
+                })()}
+
+              {page === "not-found" &&
+                (() => {
+                  const NotFoundComp = ROUTE_ENTRIES["not-found"].getResolved() ?? ROUTE_ENTRIES["not-found"].Lazy;
+                  return <NotFoundComp unknownRoute={unknownRoute} navigate={navigate} />;
                 })()}
             </Suspense>
           </RouteErrorBoundary>

@@ -1060,3 +1060,23 @@ test("recovers cleanly from lazy route chunk failure, WASM load failure, and cle
   await page.getByRole("button", { name: /^Clear session$/i }).click();
   await expect(page.getByTestId("detected-type")).toHaveCount(0);
 });
+
+test("renders branded Not Found view on unknown hash routes with escaped text and working CTAs", async ({ page }) => {
+  await page.goto("/#/this-route-does-not-exist", { waitUntil: "networkidle" });
+  await expect(page.getByTestId("not-found-view")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /404 — This route left no metadata\./i })).toBeVisible();
+  await expect(page.getByTestId("not-found-attempted-route")).toHaveText("#/this-route-does-not-exist");
+
+  // Inspect a file CTA navigates to the verified Inspect route
+  await page.getByTestId("not-found-view").getByRole("button", { name: /Inspect a file/i }).click();
+  await expect(page.getByRole("heading", { name: /^Inspect\.$/i })).toBeVisible();
+
+  // Unknown hash with XSS-like text stays inert and Return home navigates back to Home
+  await page.goto("/#/%3Cimg%20src=x%20onerror=window.__nfXss=1%3E", { waitUntil: "networkidle" });
+  await expect(page.getByTestId("not-found-view")).toBeVisible();
+  const xssFired = await page.evaluate(() => Boolean((window as unknown as { __nfXss?: boolean }).__nfXss));
+  expect(xssFired).toBe(false);
+
+  await page.getByTestId("not-found-view").getByRole("button", { name: /Return home/i }).click();
+  await expect(page.getByRole("heading", { name: /What is hiding in/i })).toBeVisible();
+});

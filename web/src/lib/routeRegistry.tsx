@@ -1,6 +1,7 @@
 import type { FileWorkbenchProps } from "../components/FileWorkbench";
 import type { CleanerPageProps } from "../pages/CleanerPage";
 import type { InspectPageProps } from "../pages/InspectPage";
+import type { NotFoundPageProps } from "../pages/NotFoundPage";
 import type { ScraperPageProps } from "../pages/ScraperPage";
 import type { ToolsWorkspaceProps } from "../pages/ToolsWorkspacePage";
 import type { DocsTab, Page } from "./editorial";
@@ -23,6 +24,7 @@ export const ROUTE_ENTRIES = {
     onChangeTab: (tab: DocsTab) => void;
     navigate: (p: Page, sourceEl?: HTMLElement | null) => void;
   }>(() => import("../pages/UnifiedDocsPage")),
+  "not-found": createLazyEntry<NotFoundPageProps>(() => import("../pages/NotFoundPage")),
 } as const;
 
 /** Central docs-tab import map — keeps Guides, HowItWorks, and Reference in separate chunks. */

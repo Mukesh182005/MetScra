@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { flushSync } from "react-dom";
 import { PAGES, type Page } from "./editorial";
 import { FountainController, getElementCenter, type SourcePoint, type ThemeMode } from "./fountainEngine";
+import { parseHashRoute } from "./hashRoute";
 import { prefetchRoute } from "./routeRegistry";
 
 export type FountainContextValue = {
@@ -9,6 +10,8 @@ export type FountainContextValue = {
   page: Page;
   /** Optimistic active route for the gliding nav indicator (updates immediately on click). */
   activeNavPage: Page;
+  /** Safely truncated unknown hash route text when `page === "not-found"`, else null. */
+  unknownRoute: string | null;
   /** Increments on every route change (drives subtle header sweep). */
   navTick: number;
   /** Navigate to another route with the Fountain Placement + Organic Wave transition. */
@@ -21,16 +24,12 @@ export type FountainContextValue = {
 
 const FountainContext = createContext<FountainContextValue | null>(null);
 
-function pageFromHash(): Page {
-  const m = window.location.hash.match(/^#\/([a-z]+)/);
-  const raw = m?.[1];
-  if (raw === "aiaudit") return "tools";
-  if (raw === "guides" || raw === "how" || raw === "reference") return "docs";
-  const id = raw as Page | undefined;
-  return id && PAGES.some((p) => p.id === id) ? id : "home";
+function initialRouteFromHash(): { page: Page; unknownRoute: string | null } {
+  return parseHashRoute(window.location.hash) ?? { page: "home", unknownRoute: null };
 }
 
 function pageTitleFor(id: Page): string {
+  if (id === "not-found") return "404 Not Found";
   return PAGES.find((p) => p.id === id)?.name ?? "Home";
 }
 
@@ -43,8 +42,10 @@ export function FountainTransitionProvider({
   onRouteChanging?: () => void;
   children: React.ReactNode;
 }) {
-  const [page, setPage] = useState<Page>(() => pageFromHash());
-  const [activeNavPage, setActiveNavPage] = useState<Page>(() => pageFromHash());
+  const initial = useMemo(() => initialRouteFromHash(), []);
+  const [page, setPage] = useState<Page>(initial.page);
+  const [activeNavPage, setActiveNavPage] = useState<Page>(initial.page);
+  const [unknownRoute, setUnknownRoute] = useState<string | null>(initial.unknownRoute);
   const [navTick, setNavTick] = useState(0);
 
   const pageRef = useRef<Page>(page);
@@ -130,9 +131,14 @@ export function FountainTransitionProvider({
   }, []);
 
   const runRouteTransition = useCallback(
-    (nextPage: Page, explicitEl?: HTMLElement | null, isPopState = false) => {
-      // Clicking the current page does nothing (Step 1 requirement)
-      if (nextPage === pageRef.current) return;
+    (nextPage: Page, explicitEl?: HTMLElement | null, isPopState = false, nextUnknownRoute: string | null = null) => {
+      // Clicking the current page does nothing (unless switching between distinct unknown routes)
+      if (nextPage === pageRef.current) {
+        if (nextPage === "not-found") {
+          setUnknownRoute(nextUnknownRoute);
+        }
+        return;
+      }
 
       // Start loading the destination route chunk immediately so it resolves
       // in parallel with the ~220ms outgoing collapse for a flicker-free handoff.
@@ -143,6 +149,7 @@ export function FountainTransitionProvider({
 
       pageRef.current = nextPage;
       setActiveNavPage(nextPage);
+      setUnknownRoute(nextUnknownRoute);
       setNavTick((t) => t + 1);
       onRouteChangingRef.current?.();
 
@@ -185,10 +192,9 @@ export function FountainTransitionProvider({
   // Browser back/forward support using the corresponding header nav item as fountain source
   useEffect(() => {
     const onPopOrHash = () => {
-      const target = pageFromHash();
-      if (target !== pageRef.current) {
-        runRouteTransition(target, null, true);
-      }
+      const parsed = parseHashRoute(window.location.hash);
+      if (!parsed) return; // Ignore non-route fragment anchors (e.g. #main-content)
+      runRouteTransition(parsed.page, null, true, parsed.unknownRoute);
     };
     window.addEventListener("popstate", onPopOrHash);
     window.addEventListener("hashchange", onPopOrHash);
@@ -202,12 +208,13 @@ export function FountainTransitionProvider({
     () => ({
       page,
       activeNavPage,
+      unknownRoute,
       navTick,
       navigateWithFountain,
       registerNavElement,
       stageRef,
     }),
-    [page, activeNavPage, navTick, navigateWithFountain, registerNavElement],
+    [page, activeNavPage, unknownRoute, navTick, navigateWithFountain, registerNavElement],
   );
 
   return (

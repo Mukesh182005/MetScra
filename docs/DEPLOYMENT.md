@@ -123,6 +123,7 @@ Test **`https://metscar.mukeshmukki.tech/`** in **Chrome, Firefox, Safari, and m
 - [ ] `https://metscar.mukeshmukki.tech/` loads with zero console errors and zero CSP violations (including with the JSON-LD `<script type="application/ld+json">` block).
 - [ ] View-source / DevTools confirms `<link rel="canonical" href="https://metscar.mukeshmukki.tech/" />`, `og:url`, `og:image`, and `twitter:image` (`https://metscar.mukeshmukki.tech/og-card.png`) are present and absolute.
 - [ ] `https://metscar.mukeshmukki.tech/robots.txt` returns `Sitemap: https://metscar.mukeshmukki.tech/sitemap.xml` and `https://metscar.mukeshmukki.tech/sitemap.xml` returns the canonical root URL.
+- [ ] `https://metscar.mukeshmukki.tech/this-page-does-not-exist` returns HTTP `404` with the branded static MetScar 404 page (zero CSP errors), and `https://metscar.mukeshmukki.tech/#/this-route-does-not-exist` renders the in-app Not Found view.
 - [ ] `https://metscar.mukeshrao1704.workers.dev/` (and any preview URL `https://<version>.<subdomain>.workers.dev/`) returns `X-Robots-Tag: noindex`.
 - [ ] DevTools Network tab on Home shows `0` external requests and `0` `.wasm` / worker requests before interacting with a file or engine route.
 - [ ] Refreshing an inner route (e.g. `/inspect` or `/#/inspect`) serves the app cleanly instead of a 404.

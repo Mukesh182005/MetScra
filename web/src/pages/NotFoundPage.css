@@ -1,0 +1,124 @@
+.nf-grid-surface {
+  background-image:
+    linear-gradient(to right, var(--grid-dot) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-dot) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.nf-bracket {
+  opacity: 0;
+  animation: nf-bracket-settle 380ms var(--ease) forwards;
+}
+
+.nf-bracket-tl {
+  --nf-bx: -10px;
+  --nf-by: -10px;
+}
+
+.nf-bracket-tr {
+  --nf-bx: 10px;
+  --nf-by: -10px;
+}
+
+.nf-bracket-bl {
+  --nf-bx: -10px;
+  --nf-by: 10px;
+}
+
+.nf-bracket-br {
+  --nf-bx: 10px;
+  --nf-by: 10px;
+}
+
+.nf-scan-line {
+  opacity: 0;
+  transform: translateY(0);
+  animation: nf-scan-sweep 660ms var(--ease) 120ms forwards;
+}
+
+.nf-dot-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nf-dot-pulse 540ms var(--ease) 320ms 1;
+}
+
+.nf-row {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: nf-row-reveal 260ms var(--ease) forwards;
+}
+
+.nf-row-1 { animation-delay: 240ms; }
+.nf-row-2 { animation-delay: 360ms; }
+.nf-row-3 { animation-delay: 480ms; }
+.nf-row-4 { animation-delay: 600ms; }
+.nf-row-5 { animation-delay: 720ms; }
+
+@keyframes nf-bracket-settle {
+  from {
+    opacity: 0;
+    transform: translate(var(--nf-bx), var(--nf-by));
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes nf-scan-sweep {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(150px);
+  }
+}
+
+@keyframes nf-dot-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(1.42);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nf-row-reveal {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-bracket,
+  .nf-scan-line,
+  .nf-dot-pulse,
+  .nf-row {
+    animation: none;
+  }
+
+  .nf-bracket,
+  .nf-row {
+    opacity: 1;
+    transform: none;
+  }
+
+  .nf-scan-line {
+    display: none;
+  }
+}

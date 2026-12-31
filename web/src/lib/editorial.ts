@@ -12,7 +12,8 @@ export type Page =
   | "tools"
   | "api"
   | "engine"
-  | "docs";
+  | "docs"
+  | "not-found";
 
 export type DocsTab = "guides" | "how" | "reference";
 
