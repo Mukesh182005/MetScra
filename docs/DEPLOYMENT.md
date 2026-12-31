@@ -53,16 +53,18 @@ Configure these exact values on the existing **`metscar`** Worker in **Cloudflar
 | **Existing Worker** | `metscar` |
 | **Repository** | `Mukesh182005/MetScra` |
 | **Production branch** | `main` |
-| **Root directory** | Repository root (leave blank / `/`) |
-| **Build command** | `bash scripts/cloudflare-build.sh` |
-| **Deploy command** | `cd web && npx --no-install wrangler deploy` |
-| **Preview builds** | Off initially |
+| **Root directory** | `web` |
+| **Build command** | `bash ../scripts/cloudflare-build.sh` |
+| **Deploy command** | `npx --no-install wrangler deploy` |
+| **Preview command** | `npx --no-install wrangler preview` |
+| **Preview builds** | Disabled initially |
 | **Build variable** | `NODE_VERSION=22.12.0` |
 | **Build variable** | `SKIP_DEPENDENCY_INSTALL=1` |
+| **Build cache** | Off |
 | **Build watch include paths** | `web/*, crates/*, Cargo.toml, Cargo.lock, rust-toolchain.toml, rust-toolchain, scripts/cloudflare-build.sh` |
-| **Build watch exclude paths** | *(empty)* |
+| **Build watch exclude paths** | None |
 
-- **How production deployment works:** Merging a pull request or pushing to `main` triggers Cloudflare Workers Builds to clone the repo, run `bash scripts/cloudflare-build.sh`, and then run `cd web && npx --no-install wrangler deploy`.
+- **How production deployment works:** Merging a pull request or pushing to `main` triggers Cloudflare Workers Builds to clone the repo into `web`, run `bash ../scripts/cloudflare-build.sh`, and then run `npx --no-install wrangler deploy`.
 - **Failure safety:** If `scripts/cloudflare-build.sh` exits non-zero (for example, a Rust/WASM build failure, checksum mismatch, or missing `web/dist/index.html`), the deploy step does not run and **a failed build never replaces the currently live production version**.
 
 ---
