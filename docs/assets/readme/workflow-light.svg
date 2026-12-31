@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 192" width="1200" height="192" role="img" aria-label="MetScar fail-closed inspection, cleaning, re-scan, and download gate workflow">
+  <rect x="0.5" y="0.5" width="1199" height="191" rx="16" fill="#F4F1EA" stroke="#DDD7CC" />
+  <text x="28" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" letter-spacing="1.6" fill="#655E54">FAIL-CLOSED PROCESSING PIPELINE · ORIGINAL FILE IS NEVER MODIFIED</text>
+  
+    <rect x="28" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#C7BFB2" />
+    <text x="42" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">01</text>
+    <text x="42" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">Select File</text>
+    <text x="42" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">Local bytes only</text>
+    <text x="42" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">up to 50 MiB</text><line x1="179" y1="96" x2="191" y2="96" stroke="#655E54" stroke-width="1.5" /><polygon points="191,96 186,92.5 186,99.5" fill="#655E54" />
+    <rect x="194" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#C7BFB2" />
+    <text x="208" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">02</text>
+    <text x="208" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">Magic Detect</text>
+    <text x="208" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">Content bytes,</text>
+    <text x="208" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">not extension</text><line x1="345" y1="96" x2="357" y2="96" stroke="#655E54" stroke-width="1.5" /><polygon points="357,96 352,92.5 352,99.5" fill="#655E54" />
+    <rect x="360" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#C7BFB2" />
+    <text x="374" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">03</text>
+    <text x="374" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">X-Ray &amp; Risk</text>
+    <text x="374" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">Findings, hex,</text>
+    <text x="374" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">SHA-256, tree</text><line x1="511" y1="96" x2="523" y2="96" stroke="#655E54" stroke-width="1.5" /><polygon points="523,96 518,92.5 518,99.5" fill="#655E54" />
+    <rect x="526" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#C7BFB2" />
+    <text x="540" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">04</text>
+    <text x="540" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">Clean / Edit</text>
+    <text x="540" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">New copy only,</text>
+    <text x="540" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">lossless core</text><line x1="677" y1="96" x2="689" y2="96" stroke="#655E54" stroke-width="1.5" /><polygon points="689,96 684,92.5 684,99.5" fill="#655E54" />
+    <rect x="692" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#C7BFB2" />
+    <text x="706" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">05</text>
+    <text x="706" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">Re-Scan</text>
+    <text x="706" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">Parse output</text>
+    <text x="706" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">from scratch</text><line x1="843" y1="96" x2="855" y2="96" stroke="#655E54" stroke-width="1.5" /><polygon points="855,96 850,92.5 850,99.5" fill="#655E54" />
+    <rect x="858" y="44" width="148" height="104" rx="12" fill="#FBF9F4" stroke="#E4572E" />
+    <text x="872" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.2" fill="#B33B0A">06</text>
+    <text x="872" y="90" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#161513">Verify Gate</text>
+    <text x="872" y="112" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">No added tags,</text>
+    <text x="872" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5A544B">no silent pass</text>
+
+  <!-- Branch arrows from 06 Verify Gate -->
+  <path d="M 1008 82 L 1030 82 L 1030 68 L 1044 68" fill="none" stroke="#3B6B43" stroke-width="1.5" />
+  <path d="M 1008 110 L 1030 110 L 1030 126 L 1044 126" fill="none" stroke="#A6261B" stroke-width="1.5" />
+
+  <!-- PASS box -->
+  <rect x="1046" y="44" width="150" height="48" rx="10" fill="#ECF3EB" stroke="#3B6B43" stroke-opacity="0.55" />
+  <text x="1058" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="700" fill="#3B6B43">PASS / WARNINGS</text>
+  <text x="1058" y="80" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#161513">Download offered</text>
+
+  <!-- FAIL/ERROR box -->
+  <rect x="1046" y="102" width="150" height="48" rx="10" fill="#FCECE9" stroke="#A6261B" stroke-opacity="0.55" />
+  <text x="1058" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="700" fill="#A6261B">FAIL / ERROR</text>
+  <text x="1058" y="138" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#161513">Output blocked</text>
+
+  <text x="28" y="174" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5" fill="#655E54">PASS means "No known risky fields found by MetScar" — never a claim of anonymity.</text>
+</svg>
