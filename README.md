@@ -1,10 +1,22 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/hero-light.svg" />
-  <img alt="MetScar — Inspect, clean, edit, and verify file metadata without uploading your files" src="docs/assets/readme/hero-light.svg" width="100%" />
-</picture>
+<a href="https://metscar.mukeshmukki.tech/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/hero-light.svg" />
+    <img alt="MetScar — Inspect, clean, edit, and verify file metadata without uploading your files" src="docs/assets/readme/hero-light.svg" width="100%" />
+  </picture>
+</a>
+
+<br /><br />
+
+<a href="https://metscar.mukeshmukki.tech/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/cta-live-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/cta-live-light.svg" />
+    <img alt="Launch MetScar Live Web App — https://metscar.mukeshmukki.tech/" src="docs/assets/readme/cta-live-light.svg" width="600" />
+  </picture>
+</a>
 
 <br />
 
